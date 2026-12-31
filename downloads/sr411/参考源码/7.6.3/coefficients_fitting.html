@@ -1,0 +1,150 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>系数拟合 · 符号回归</title><link rel="stylesheet" href="../../../reader.css"><body><nav><a href="../../../../index.html">第四章　符号回归</a><a href="../../../index.html#sr411">程序与数据目录</a></nav><main><h1>系数拟合</h1><p class="sub">sr411/参考源码/7.6.3/coefficients_fitting.py</p><p>这是存档的参考源码。按本章复现实验时，请使用 <code>sr411/main.py</code>。</p><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">import pandas as pd
+import numpy as np
+from numpy.typing import NDArray as ND
+import torch
+from torch.utils import data
+from torch import nn
+from timer import Timer
+
+<span class="cm"># 进行拟合系数的函数</span>
+def fit(x:pd.DataFrame, y:ND, device ,method="analytical", num_epochs=100, batch_size=100, lr=0.2):
+    '''
+    系数拟合(只考虑一维情况)
+    '''
+<span class="cm">    # 将pd数据转为np数组</span>
+    X = torch.tensor(x.to_numpy(), device=device)
+    y = torch.tensor(y, device=device)
+
+<span class="cm">    # 检查数据形状，若不是列向量则转为列向量</span>
+    if len(X.shape) == 1:
+        X = X.reshape(-1, 1)
+    if len(y.shape) == 1:
+        y = y.reshape(-1, 1)
+
+<span class="cm">    # 创造储存结果的数组</span>
+    r2_out = [None] * (X.shape[1])
+    p_out = [None] * (X.shape[1])
+    loss_out = [None] * (X.shape[1])
+    
+    
+<span class="cm">    #创建计时器</span>
+    timer= Timer()
+    timer.start()
+    
+<span class="cm">    # X的每列数据即为y=a*f(x1,x2,..)+b中的f(x1,x2,..)方程数据</span>
+<span class="cm">    # 对每列数据分别拟合系数</span>
+    for i in range(X.shape[1]):
+<span class="cm">        # 解析解</span>
+        if method =="analytical":
+            r2, p, loss = analytical_solving(X[:, i], y[:])
+        else:
+<span class="cm">        # 神经网络</span>
+            r2, p, loss = net_solving(X[:, i], y[:])
+        
+<span class="cm">        # 保存结果</span>
+        r2_out[i] = r2
+        p_out[i] = p
+        loss_out[i] = loss
+    timer.stop()
+    fit_time=timer.cumsum
+    return r2_out, p_out, loss_out, fit_time #返回时间信息
+
+
+def get_loss(y_true, y_pred):
+    '''
+    计算损失函数
+    '''
+    return float(torch.mean((y_true - y_pred) ** 2) / 2)
+
+def get_r2(y_true, y_pred):
+    '''
+    计算R2
+    '''
+    y_true_mean = torch.mean(y_true)
+    ss_total = torch.sum((y_true - y_true_mean) ** 2)  # 总平方和
+    ss_residual = torch.sum((y_true - y_pred) ** 2)   # 残差平方和
+    return float(1 - (ss_residual / ss_total))
+
+def analytical_solving(X:torch.tensor, y:torch.tensor, lambda_reg=1e-6):
+    '''
+    lambda_reg: 正则化系数（防止 X^T X 不可逆）
+    '''
+<span class="cm">    # 检查数据形状，若不是列向量则转为列向量</span>
+    if len(X.shape) == 1:
+        X = X.reshape(-1, 1)
+    if len(y.shape) == 1:
+        y = y.reshape(-1, 1)
+
+<span class="cm">    # 增加一列全为1的列，用于计算截距</span>
+    ones = torch.ones((X.shape[0], 1), device=X.device)
+    X = torch.hstack((X, ones))
+
+<span class="cm">    # 计算解析解</span>
+    X_T_X = X.T @ X
+    X_T_X_reg = X_T_X + lambda_reg * torch.eye(X_T_X.shape[0], dtype=torch.float64, device=X.device)
+    X_T_y = X.T @ y
+    XTX_inv = torch.linalg.inv(X_T_X_reg)
+    p = XTX_inv @ X_T_y
+
+    r2 = get_r2(y, X @ p)
+    loss = get_loss(y, X @ p)
+    
+<span class="cm">    # 展平p</span>
+    p = p.flatten().tolist()
+
+    return r2, p, loss
+
+def net_solving(X:torch.tensor, y:torch.tensor, num_epochs=1400, batch_size=128, lr=0.2):
+    def load_array(data_arrays, batch_size, is_train=False):
+        """
+        构造一个PyTorch数据迭代器。
+        """
+        dataset = data.TensorDataset(*data_arrays)
+        return data.DataLoader(dataset, batch_size, shuffle=is_train)
+
+    if len(X.shape) == 1:
+        X = X.reshape(-1, 1)
+    if len(y.shape) == 1:
+        y = y.reshape(-1, 1)
+
+    features = X.float()
+    labels = y.float()
+
+<span class="cm">    # 创建数据迭代器</span>
+    data_iter = load_array((features, labels), batch_size)
+
+<span class="cm">    # 定义模型</span>
+    net = nn.Sequential(nn.Linear(1, 1))
+
+<span class="cm">    # 初始化模型参数</span>
+    net[0].weight.data.normal_(0, 0.01)
+    net[0].bias.data.fill_(0)
+
+<span class="cm">    # 定义损失函数和优化器</span>
+    loss = nn.MSELoss()
+    trainer = torch.optim.SGD(net.parameters(), lr=lr)
+
+<span class="cm">    # 训练模型</span>
+    for epoch in range(num_epochs):
+        for X_iter, y_iter in data_iter:
+            l = loss(net(X_iter) ,y_iter)
+            trainer.zero_grad()
+            l.backward()
+            trainer.step()
+
+<span class="cm">    # 获取模型参数</span>
+    p = np.array([])
+    for w in net[0].weight.data.numpy():
+        p = np.append(p, w)
+
+    p = np.append(p, net[0].bias.data.numpy()[0])
+    p = p.reshape(-1, 1)
+
+<span class="cm">    # 计算R2</span>
+    X = np.hstack((X, np.ones((X.shape[0], 1))))
+    r2 = get_r2(y, X @ p)
+
+<span class="cm">    # 展平p</span>
+    p = [item for sublist in p for item in sublist]
+
+    return r2, p, float(loss(net(features), labels))</pre><div class="actions"><a class="cta" href="../../../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../../../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../../../index.html#sr411">返回程序与数据目录</a></footer><script src="../../../reader.js"></script></body></html>

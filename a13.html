@@ -1,0 +1,32 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>专题Ⅰ练习　参考答案 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">附录 A　专题Ⅰ练习</div><h1>专题Ⅰ练习　参考答案</h1><p class="guide">共 15 题。点题目展开或收起解答。</p><details id="q1"><summary>第 1 题　对y=x²+2x，分别用P₁与P₂画出一棵可行表达式树，并比较节点数。</summary><p>在两库均仅给常数1时，P₁ 可用“+ × x x × + 1 1 x”，共9个节点。P₂ 可用“+ sq x × + 1 1 x”，共8个节点，sq 为一元平方。若允许常数2或允许共享重复子树，计数应重新说明。</p></details><details id="q2"><summary>第 2 题　说明P₃为何可能生成f₃，并给出两项判断该正弦项是否追随噪声的诊断。</summary><p>P₃含sin及乘法，可构造0.01sin(37x)。可看该项在重采样中的出现频率/频率稳定性，并比较时间或分组外推误差；也可检查残差是否仅在噪声尺度下降。</p></details><details id="q3"><summary>第 3 题　若w(+)=w(×)=1、w(x)=w(常数)=1、w(x²)=2，计算f₁与f₄的一种树复杂度，并说明结果为何依赖表示。</summary><p>按平方作一元节点、含一个 x 叶的约定，f₁=x²+2x 的代价为外层加法1、平方2、该平方的 x 叶1、乘法1、常数2叶1及第二个 x 叶1，合计7。f₄=x(x+2) 的两个算子与三个叶均计1，共5。若自由常数2写成1+1，代价还会改变。</p></details><details id="q4"><summary>第 4 题　对ax²+bx+c，写出常数优化目标，并说明何时可用线性最小二乘。</summary><p>最小化Σ[yᵢ−(axᵢ²+bxᵢ+c)]²；当结构对a、b、c线性且损失为平方损失、约束适合线性求解时可用线性最小二乘。</p></details><details id="q5"><summary>第 5 题　某候选的参数在十个初值下得到两组不同解。列出两种可能原因和一项改进。</summary><p>可能是目标多峰、参数不可辨识、尺度不良或边界设置问题。可多初值并比较解、标准化变量、重参数化或增加能区分参数的数据。</p></details><details id="q6"><summary>第 6 题　比较MSE与Huber损失面对单个大离群点时的差异。</summary><p>MSE对残差平方计权，单个大离群点可能主导目标；Huber在阈值外线性增长，影响较小，但阈值δ需基于噪声尺度并做敏感性分析。</p></details><details id="q7"><summary>第 7 题　为什么在同一轨迹的相邻帧之间随机划分会高估泛化能力？应改用什么划分？</summary><p>相邻帧共享轨迹状态和噪声，测试点与训练点并非独立。应按整条轨迹、粒子或时间块划分；预测未来时采用时间顺序划分。</p></details><details id="q8"><summary>第 8 题　给定候选A(复杂度4, RMSE 0.12)、B(6,0.08)、C(8,0.10)、D(10,0.06)，找出被支配候选。</summary><p>C被B支配，因为B复杂度更低且RMSE也更低；A、B、D互不支配。</p></details><details id="q9"><summary>第 9 题　已知[R]=L、[t]=T，求R³−R₀³=Kt中K的量纲，并判断R+Kt是否一致。</summary><p>[K]=L³T⁻¹。若K仍取该量纲，则[Kt]=L³，不能与R的L相加，所以R+Kt不一致。</p></details><details id="q10"><summary>第 10 题　判断(x²−1)/(x−1)与x+1属于哪类等价，并写出条件。</summary><p>条件等价；仅在x≠1时等于x+1，原式在x=1无定义。</p></details><details id="q11"><summary>第 11 题　解释为什么代数等价的 R³=R₀³+Kt 与 R=(R₀³+Kt)¹ᐟ³，在不同观测尺度上做最小二乘拟合时可能得到不同的 K。</summary><p>两式代数可转换，但若观测误差加在R上，在R空间与R³空间最小化对应不同误差权重和分布，参数估计可不同。</p></details><details id="q12"><summary>第 12 题　为OR 与 PMC各提出一个仅靠平均半径无法提供的独立观测量。</summary><p>OR可用粒径分布矩、自相似分布或小粒子溶解证据；PMC可用粒子轨迹、碰撞—合并事件或N(t)。</p></details><details id="q13"><summary>第 13 题　用Python生成y=x²+2x+ε数据，比较f₁、f₂、f₃在训练区间与外推区间的RMSE，并绘图。</summary><p>比较同一含噪训练样本和外推区间上的无噪声真值。f₁在外推区间恢复真值；f₂的系数偏差和 f₃的振荡都可带来外推误差，误差大小可直接由表与图核查。</p><p>依次列出训练/外推 RMSE，f₁ 为0.040733/0，f₂ 为0.079939/0.012729，f₃ 为0.041811/0.007090。</p><p>参考实现　answers/ex_S1_13.py</p><pre><code>import numpy as np
+import matplotlib.pyplot as plt
+rng = np.random.default_rng(42)
+x = np.linspace(-2,2,41)
+xt = np.linspace(2,4,41)
+true = lambda v: v*v+2*v
+y = true(x)+rng.normal(0,.05,len(x))
+models = [true,lambda v:1.01*v*v+1.96*v+.03,
+          lambda v:true(v)+.01*np.sin(37*v)]
+fig, ax = plt.subplots(1,2,figsize=(7,3))
+for i,fn in enumerate(models,1):
+    for axis,z,target in zip(ax,(x,xt),(y,true(xt))):
+        err = fn(z)-target
+        print(i, z[0], np.sqrt(np.mean(err**2)))
+        axis.plot(z,err,label=f'f{i}')
+for a in ax:
+    a.set(xlabel='x',ylabel='prediction minus target')
+    a.legend()
+fig.tight_layout(); fig.savefig('model_errors.png')</code></pre></details><details id="q14"><summary>第 14 题　用Python进行100次bootstrap；每次拟合ax²+bx+c并保存系数，报告均值、标准差和相关系数。</summary><p>在固定数据上重复有放回抽样，计算系数的样本标准差（ddof=1）。下列代码同时打印协方差标准化后的相关系数矩阵；若区间偏窄或不对称，多项式系数常相互补偿。</p><p>按 (a,b,c) 顺序，100次均值约 (0.99631,2.00556,0.00789)，样本标准差 (0.00469,0.00511,0.00965)。三对相关系数 rₐᵦ≈−0.168、rₐ𝚌≈−0.650、rᵦ𝚌≈−0.025。</p><p>参考实现　answers/ex_S1_14.py</p><pre><code>import numpy as np
+rng = np.random.default_rng(42)
+x = np.linspace(-2,2,41)
+y = x*x+2*x+rng.normal(0,.05,len(x))
+H = np.column_stack((x*x,x,np.ones(len(x))))
+coef = []
+for repeat in range(100):
+    ids = rng.integers(0,len(x),len(x))
+    coef.append(np.linalg.lstsq(H[ids],y[ids],rcond=None)[0])
+coef = np.array(coef)
+np.savetxt('bootstrap_coefficients.csv',coef,delimiter=',',header='a,b,c')
+print('mean',coef.mean(axis=0))
+print('sd',coef.std(axis=0,ddof=1))
+print('corr',np.corrcoef(coef,rowvar=False))</code></pre></details><details id="q15"><summary>第 15 题　设计一份最小候选档案，至少包含结构、常数优化、验证、量纲、化简和淘汰原因六类字段。</summary><p>可含candidate_id、expression_tree、source_config、constants及边界、optimizer_status、train/validation指标、split_id、dimension_report、domain_warnings、simplified_version、equivalence_family、status和rejection_reason。</p></details><div class="bar"><a href="s1.html" class="main">回顾知识点</a><a href="downloads/index.html#answers" class="">习题程序</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

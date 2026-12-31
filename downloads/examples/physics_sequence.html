@@ -1,0 +1,39 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>4.6 至 4.9　物理约束、序列与外推 · 符号回归</title><link rel="stylesheet" href="../reader.css"><body><nav><a href="../../index.html">第四章　符号回归</a><a href="../index.html#examples">程序与数据目录</a></nav><main><h1>4.6 至 4.9<br>物理约束、序列与外推</h1><p class="sub">examples/physics_sequence.py</p><p>按节依次核对无量纲曲线、前序序列空槽、常数拟合和观测窗口内的差异。</p><p>在压缩包解压后的根目录执行</p><pre class="wrap">python examples/physics_sequence.py</pre><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">"""图4.6-3、4.7-3/6、4.8-2/5 与4.9-7 的数值核对。"""
+import numpy as np
+
+<span class="cm"># 4.6：三组轨迹使用各自的尺度。</span>
+for r0, k in [(1.0, .20), (1.2, .14), (.8, .25)]:
+    t = np.linspace(0, 5, 121)
+    r = np.cbrt(r0**3 + k*t)
+    diff = r/r0 - np.cbrt(1+k*t/r0**3)
+    print("collapse", r0, k, "max error", np.max(np.abs(diff)))
+
+<span class="cm"># 4.7：一个算子需要两个孩子，每个终端关闭一个槽。</span>
+slots = 1
+for symbol in "+ * x x * C x".split():
+    if slots == 0:
+        raise ValueError("完整表达式结束后仍有符号")
+    slots += (2 if symbol in {"+", "*"} else 0) - 1
+    print(symbol, "open slots", slots)
+assert slots == 0
+rewards = np.random.default_rng(29).beta(3.4, 2.4, 650)
+threshold = np.quantile(rewards, .78)
+print("reward cutoff", threshold, "upper tail count", sum(rewards &gt;= threshold))
+
+<span class="cm"># 4.8：在固定骨架 x²+Cx 内拟合常数；独立点检验。</span>
+x = np.arange(-2., 3.)
+y = np.array([0., -1., 0., 3., 8.])
+c = (x @ (y-x*x)) / (x @ x)
+holdout = np.array([-.5, .5, 1.5])
+print("C =", c, "holdout errors", (c-2)*holdout)
+
+<span class="cm"># 4.9：教学曲线的两类可观测量，记录窗口内分歧。</span>
+t = np.linspace(0, 10, 120)
+r_or = (1+.35*t)**(1/3)
+r_pmc = (1+.31*t)**(1/3) + .02*np.sin(t/2)
+n_or, n_pmc = np.exp(-.13*t), 1/(1+.2*t)
+window = (t &gt;= 7) &amp; (t &lt;= 9)
+print("window [7,9], max radius/number gaps:",
+      np.max(np.abs(r_or[window]-r_pmc[window])),
+      np.max(np.abs(n_or[window]-n_pmc[window])))
+</pre><div class="actions"><a class="cta" href="../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../index.html#examples">返回程序与数据目录</a></footer><script src="../reader.js"></script></body></html>

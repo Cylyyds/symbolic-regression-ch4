@@ -1,0 +1,1254 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>4.11　从五个熟化特征得到生长级数 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">附录 B　完整程序与数据复现</div><h1>4.11　从五个熟化特征得到生长级数</h1><div class="bar"><a href="downloads/chapter4-nov.zip" class="main">下载完整包 · 3.49 MB</a><a href="downloads/index.html#sr411" class="">浏览文件</a><a href="program.html" class="">环境与目录</a></div><div class="aside"><p>以下命令从解压后的根目录执行。首次运行请先按<a href="program.html">环境说明</a>安装依赖。</p></div><p>sr411/ 直接展开教材所用的完成版归档。根目录是教学入口与模块，course_impl/ 是由入口实际调用的完成版函数，参考源码/ 收录 7.6.3 和 7.6.4 的原始顶层 Python 文件，便于核对正文摘录。两张 CSV、README、Python 源文件、结果及图像均按原包字节保留。</p><p>随包 README 与制图脚本中的 4.10 是该实现初版的节号。图序按尾号一一对应：原图1至8即本版图4.11-1至4.11-8。以下排印教学主流程、实际依赖的完成版函数及两套制图入口的完整源码；两个作业版本的全部原始脚本也可在程序与数据包中查阅。</p><p>输入与数据　sr411/data.csv 的 omeg、gam、ras、alpl、kT 对应 Ω、γ、R、α、kBT，按行配对 sr411/focus.csv 的生长级数。共973行，种子2026，训练778行、留出195行。</p><pre><code>python sr411/main.py
+python sr411/solver_comparison.py
+python sr411/make_chapter_figures.py</code></pre><p>输出与正文对照　outputs/holdout/seed_fits.csv、dimensions.csv、final_fits.csv 可依次追踪父节点、最终量纲门和模型排序；11050个初始幂积经父节点扩展增至12250个，其中66个满足最终量纲约束。图4.11-1至8生成在 sr411/outputs/chapter_figures/。</p><p>输出与正文对照　令 Z=α^(1/3)γΩ/(RkBT)。冻结训练关系为 q̂=1.737066Z+2.585142，195条留出行 R²=0.922923、RMSE=0.606937。outputs/all/ 的全数据重做得到 q̂=1.724428Z+2.598316，样本内 R²=0.942883。各项由未舍入系数计算。</p><h3>程序全文</h3><details id="src1"><summary>sr411/main.py</summary><pre><code>"""两个完成版的模块集成入口。先冻结划分，再独立执行选择与验证。"""
+from argparse import ArgumentParser
+from pathlib import Path
+import json
+
+import numpy as np
+import pandas as pd
+
+from fitting import fit_candidates, metrics
+from generation import PowerTable, initial_library, extend_parents, powers_key
+from physics import admissible, dimension
+from preprocess import read_case, split_conditions
+from screening import sis
+from selection import sort_result, simplify_and_check, write_course_log
+
+HERE = Path(__file__).resolve().parent
+
+
+def screen_fit(pool, table, q):
+    keys, screening = sis(pool, table, q, limit=50)
+    ranked = sort_result(fit_candidates(keys, pool, table, q))
+    corr = screening.set_index("powers6")["r"]
+    for rank, model in enumerate(ranked, 1):
+        model["rank"] = rank
+        model["powers6"] = powers_key(model["key"])
+        model["r"] = corr.loc[model["powers6"]]
+    return ranked, screening
+
+
+def fits_table(models):
+    from selection import SYMBOLS
+    import sympy as sp
+    rows = []
+    for model in models:
+        row = {k: v for k, v in model.items() if k != "key"}
+        row["term"] = str(sp.simplify(sp.sympify(model["raw"], locals=SYMBOLS)))
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def write_json(file, data):
+    file.write_text(json.dumps(data, ensure_ascii=False, indent=2,
+                               default=lambda n: n.item(), allow_nan=False),
+                    encoding="utf-8")
+
+
+def search(x, q, train, test, out):
+    out.mkdir(parents=True, exist_ok=True)
+    train_table = PowerTable(x[train])
+    full_table = PowerTable(x)
+    seed_pool = initial_library()
+    seed_fits, seed_sis = screen_fit(seed_pool, train_table, q[train])
+    parents = [seed_pool[m["key"]] for m in seed_fits[:10]]
+    expanded = extend_parents(seed_pool, parents)
+    physical = {p: node for p, node in expanded.items() if admissible(p)}
+    final_fits, final_sis = screen_fit(physical, train_table, q[train])
+    unrestricted, _ = screen_fit(expanded, train_table, q[train])
+    best = final_fits[0]
+    phi = full_table.column(best["key"])
+    term, phi_simple, delta_phi = simplify_and_check(best["raw"], x, phi)
+    write_course_log(final_fits, train_table, out)
+    predicted = best["slope"] * phi + best["intercept"]
+    q_simple = best["slope"] * phi_simple + best["intercept"]
+    split = np.full(len(q), "train", dtype="&lt;U5")
+    split[test] = "test"
+    predictions = pd.DataFrame({"row_id": np.arange(1, len(q)+1), "split": split,
+                                "q": q, "phi": phi, "q_hat": predicted,
+                                "residual": q-predicted, "phi_simple": phi_simple,
+                                "q_hat_simple": q_simple})
+    predictions.to_csv(out / "predictions.csv", index=False)
+    seed_sis.to_csv(out / "seed_screening.csv", index=False)
+    final_sis.to_csv(out / "final_screening.csv", index=False)
+    fits_table(seed_fits).to_csv(out / "seed_fits.csv", index=False)
+    fits_table(final_fits).to_csv(out / "final_fits.csv", index=False)
+    free = fits_table(unrestricted[:1]).iloc[0].to_dict()
+    write_json(out / "unconstrained.json", free)
+    dim_rows = [(powers_key(p), n.raw, n.parent, *dimension(p), admissible(p))
+                for p, n in expanded.items()]
+    pd.DataFrame(dim_rows, columns=["powers6", "raw", "parent", "E6", "L6",
+                                    "allowed"]).to_csv(out / "dimensions.csv", index=False)
+    parent_key = best["parent"]
+    parent = next((r for r in seed_fits if r["powers6"] == parent_key), None)
+    parent_phi = full_table.column(parent["key"]) if parent else None
+    trace = {"raw": best["raw"], "term": term, "powers6": best["powers6"],
+             "parent_powers6": parent_key,
+             "parent_row1_phi": float(parent_phi[0]) if parent else None,
+             "parent_train_r2": parent["r2"] if parent else None,
+             "row1_q": q[0], "row1_phi": phi[0], "row1_q_hat": predicted[0],
+             "row1_split": split[0], "row1_input": x[0].tolist(),
+             "max_abs_phi_difference": delta_phi,
+             "max_abs_prediction_difference": np.max(abs(q_simple-predicted)),
+             "max_relative_phi_difference": np.max(abs(phi_simple-phi)/abs(phi))}
+    summary = {"n": len(q), "train_n": len(train), "test_n": len(test),
+               "seed_candidates": len(seed_pool), "seed_fitted": len(seed_fits),
+               "parents": len(parents), "expanded_total": len(expanded),
+               "new_children": len(expanded)-len(seed_pool),
+               "physical_candidates": len(physical), "final_fitted": len(final_fits),
+               "raw": best["raw"], "term": term, "slope": best["slope"],
+               "intercept": best["intercept"], "train": metrics(q[train],predicted[train]),
+               "test": metrics(q[test],predicted[test]) if len(test) else None,
+               "seed_winner": seed_fits[0]["raw"], "seed_train_r2": seed_fits[0]["r2"],
+               "unconstrained_winner": free["term"], "unconstrained_train_r2": free["r2"]}
+    write_json(out / "trace.json", trace)
+    write_json(out / "summary.json", summary)
+    return summary
+
+
+def main():
+    parser = ArgumentParser(description="从五个熟化特征拟合生长级数")
+    parser.add_argument("--data-dir", type=Path, default=HERE)
+    parser.add_argument("--output", type=Path, default=HERE/"outputs")
+    args = parser.parse_args()
+    x, y = read_case(args.data_dir)
+    train, test = split_conditions(len(y))
+    for mode, tr, te in [("holdout", train, test),
+                         ("all", np.arange(len(y)), np.array([], dtype=int))]:
+        report = search(x, y, tr, te, args.output/mode)
+        print(f"{mode} | train={len(tr)}  test={len(te)}")
+        print(f"q_hat = {report['slope']:.6f} * ({report['term']}) "
+              f"{report['intercept']:+.6f}")
+        for label in ["train", "test"]:
+            if values := report[label]:
+                print(f"{label}: R2={values['r2']:.6f}  RMSE={values['rmse']:.6f}")
+    from display import plot_comparison
+    plot_comparison(args.output/"holdout"/"predictions.csv",args.output/"prediction.png")
+
+
+if __name__ == "__main__":
+    main()</code></pre></details><details id="src2"><summary>sr411/preprocess.py</summary><pre><code>"""CSV fields and reproducible condition-level data split."""
+from pathlib import Path
+import numpy as np
+import pandas as pd
+
+FIELDS = ("omeg", "gam", "ras", "alpl", "kT")
+
+
+def read_case(folder):
+    x = pd.read_csv(Path(folder) / "data.csv")
+    q = pd.read_csv(Path(folder) / "focus.csv")
+    if tuple(x) != FIELDS or tuple(q) != ("focus",) or len(x) != len(q):
+        raise ValueError("两表的行数及字段必须与案例一致。")
+    x = x.to_numpy(dtype=float)
+    q = q["focus"].to_numpy(dtype=float)
+    if len(q) &lt; 10 or not np.all(np.isfinite(x) &amp; (x &gt; 0)):
+        raise ValueError("分数幂、倒数要求全部输入为有限正数；样本至少十行。")
+    if not np.isfinite(q).all() or np.ptp(q) == 0:
+        raise ValueError("目标应为有限数且有变异。")
+    return x, q
+
+
+def split_conditions(n, seed=2026):
+    order = np.random.default_rng(seed).permutation(n)
+    boundary = int(np.ceil(0.2 * n))
+    return np.sort(order[boundary:]), np.sort(order[:boundary])</code></pre></details><details id="src3"><summary>sr411/generation.py</summary><pre><code>"""7.6.3 的幂和二/三元乘积；7.6.4 的优胜节点反馈与谱系。"""
+from dataclasses import dataclass
+from fractions import Fraction
+from itertools import combinations, product
+import numpy as np
+from preprocess import FIELDS
+from course_impl.expansion import power
+
+# 实际指数等于下列整数除以 6。
+POWERS = (6, 3, 12, 2, 18, -6, -3, -12, -2, -18)
+
+
+@dataclass(frozen=True)
+class Descriptor:
+    powers: tuple
+    raw: str
+    parent: str = ""
+
+
+def factor(field, p):
+    if p == 6:
+        return field
+    return f"({field}**({Fraction(p, 6)}))"
+
+
+def powers_key(p):
+    return ",".join(str(v) for v in p)
+
+
+def primitive_product(indices, exponents):
+    p = [0] * len(FIELDS)
+    terms = []
+    for i, e in zip(indices, exponents):
+        p[i] = e
+        terms.append(factor(FIELDS[i], e))
+    return Descriptor(tuple(p), "(" + "*".join(terms) + ")")
+
+
+def initial_library():
+    pool = {}
+    for arity in (1, 2, 3):
+        for indices in combinations(range(len(FIELDS)), arity):
+            for exponents in product(POWERS, repeat=arity):
+                expr = primitive_product(indices, exponents)
+                pool[expr.powers] = expr
+    return pool
+
+
+def extend_parents(library, parents):
+    """只给优胜父节点附加尚未出现的一个或两个变量，各走所有允许幂。"""
+    pool = dict(library)
+    for parent in parents:
+        unused = [i for i, p in enumerate(parent.powers) if p == 0]
+        for arity in (1, 2):
+            for indices in combinations(unused, arity):
+                for powers in product(POWERS, repeat=arity):
+                    child = primitive_product(indices, powers)
+                    key = tuple(a + b for a, b in zip(parent.powers, child.powers))
+                    if key not in pool:
+                        raw = f"({parent.raw}*{child.raw})"
+                        pool[key] = Descriptor(key, raw, powers_key(parent.powers))
+    return pool
+
+
+class PowerTable:
+    """复用原变量幂列，按批构造描述符，限制峰值内存。"""
+    def __init__(self, x):
+        self.n = len(x)
+        self.columns = {}
+        for i, name in enumerate(FIELDS):
+            for p in POWERS:
+                numerical, _ = power(x[:, i], [name], p / 6)
+                self.columns[i, p] = numerical.ravel()
+
+    def column(self, powers):
+        values = np.ones(self.n)
+        for i, power in enumerate(powers):
+            if power:
+                values *= self.columns[i, power]
+        return values</code></pre></details><details id="src4"><summary>sr411/screening.py</summary><pre><code>"""两完成版共用的 SIS，训练行标准化，按批计算 N|r| 并保留原列键。"""
+from itertools import islice
+import numpy as np
+import pandas as pd
+from generation import powers_key
+
+
+def sis(pool, table, y, limit=50, batch_size=128):
+    y_std = y.std(ddof=0)
+    if y_std == 0:
+        raise ValueError("训练目标为常数，无法计算相关系数。")
+    zq = (y - y.mean()) / y_std
+    source = iter(pool)
+    records = []
+    while batch := list(islice(source, batch_size)):
+        values = np.column_stack([table.column(p) for p in batch])
+        std = values.std(axis=0)
+        valid = np.isfinite(std) &amp; (std &gt; 0)
+        z = (values[:, valid] - values[:, valid].mean(axis=0)) / std[valid]
+        r = (z.T @ zq) / len(y)
+        for j, corr in zip(np.flatnonzero(valid), r):
+            records.append((batch[j], float(corr)))
+    records.sort(key=lambda t: -abs(t[1]))
+    keys = [p for p, _ in records[:limit]]
+    trace = pd.DataFrame([(j, powers_key(p), r, len(y) * abs(r), j &lt;= limit)
+                          for j, (p, r) in enumerate(records, 1)],
+                         columns=["sis_rank", "powers6", "r", "sis_score", "selected"])
+    return keys, trace</code></pre></details><details id="src5"><summary>sr411/fitting.py</summary><pre><code>"""7.6.3 的含截距、双对角正则化解析分支。"""
+import numpy as np
+import torch
+from course_impl.coefficients_fitting import analytical_solving as course_fit
+
+
+def metrics(q, predicted):
+    residual = q - predicted
+    mse = float(np.mean(residual ** 2))
+    return {"r2": 1.0 - mse / np.var(q) if np.var(q) &gt; 0 else float("nan"),
+            "loss": mse / 2, "rmse": float(np.sqrt(mse)),
+            "mae": float(np.mean(abs(residual)))}
+
+
+def analytical_solving(phi, q, ridge=1e-6):
+    r2, (a, b), loss = course_fit(torch.as_tensor(phi, dtype=torch.float64),
+                                  torch.as_tensor(q, dtype=torch.float64), ridge)
+    scores = metrics(q, a * phi + b)
+    scores.update(r2=r2, loss=loss)
+    return a, b, scores
+
+
+def fit_candidates(keys, pool, table, q):
+    models = []
+    for rank, key in enumerate(keys, 1):
+        a, b, scores = analytical_solving(table.column(key), q)
+        models.append(dict(key=key, raw=pool[key].raw, parent=pool[key].parent,
+                           sis_rank=rank, slope=a, intercept=b, **scores))
+    return models</code></pre></details><details id="src6"><summary>sr411/physics.py</summary><pre><code>"""教材新增：将最终单项描述符的量纲化为能量 E 与长度 L 的指数。"""
+
+
+def dimension(powers):
+    u, v, w, m, n = powers
+    return v + n, 3 * u - 2 * v + w
+
+
+def admissible(powers):
+    return dimension(powers) == (0, 0)</code></pre></details><details id="src7"><summary>sr411/selection.py</summary><pre><code>"""沿用 sort_result 的整组排序与 simplify_str 的名称处理；补充数值复验。"""
+import numpy as np
+import sympy as sp
+from preprocess import FIELDS
+from course_impl.result_sorting import sort_result as course_sort
+from course_impl.result_displaying import display_result
+
+SYMBOLS = {name: sp.Symbol(name, positive=True) for name in FIELDS}
+
+
+def sort_result(models):
+    return sorted(models, key=lambda m: -m["r2"])
+
+def write_course_log(models, table, folder):
+    """完成版的排序、模型对象和四位小数展示接口，另存全精度表供计算。"""
+    values = np.column_stack([table.column(m["key"]) for m in models])
+    expressions = np.array([m["raw"] for m in models])
+    coefficients = [[m["slope"], m["intercept"]] for m in models]
+    objects = course_sort(values, expressions, [m["r2"] for m in models],
+                          coefficients, [m["loss"] for m in models], n=10)
+    display_result(objects, 10, folder)
+
+
+def simplify_and_check(raw, x, original):
+    expression = sp.sympify(raw, locals=SYMBOLS, evaluate=False)
+    simple = sp.simplify(expression)
+    fn = sp.lambdify(list(SYMBOLS.values()), simple, "numpy")
+    calculated = np.broadcast_to(fn(*x.T), original.shape)
+    raw_fn = sp.lambdify(list(SYMBOLS.values()), expression, "numpy")
+    raw_values = np.broadcast_to(raw_fn(*x.T), original.shape)
+    if sp.simplify(expression - simple) != 0:
+        raise ValueError("化简前后的符号式不相等。")
+    np.testing.assert_allclose(raw_values, original, rtol=1e-12, atol=1e-12)
+    np.testing.assert_allclose(calculated, original, rtol=1e-12, atol=1e-12)
+    return str(simple), calculated, float(np.max(np.abs(calculated - original)))</code></pre></details><details id="src8"><summary>sr411/display.py</summary><pre><code>from pathlib import Path
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+
+
+def plot_comparison(predictions_csv, destination):
+    records = pd.read_csv(predictions_csv)
+    fig, ax = plt.subplots(figsize=(4.4, 4.1), layout="constrained")
+    for name, color in [("train","#a2b8c2"),("test","#ac6335")]:
+        data = records[records.split == name]
+        ax.scatter(data.q_hat,data.q,s=12,alpha=.58,c=color,label=name,linewidths=0)
+    lo,hi = records[["q_hat","q"]].min().min()-1,records[["q_hat","q"]].max().max()+1
+    ax.plot([lo,hi],[lo,hi],"--",color="#345362",linewidth=1)
+    ax.set(xlim=(lo,hi),ylim=(lo,hi),aspect="equal",xlabel="Predicted q",ylabel="Sample q")
+    ax.legend(frameon=False)
+    fig.savefig(Path(destination), dpi=300)
+    plt.close(fig)</code></pre></details><details id="src9"><summary>sr411/course_impl/expansion.py</summary><pre><code>import pandas as pd
+import numpy as np
+import itertools
+from numpy.typing import NDArray as ND
+
+
+def expand(ori_data:pd.DataFrame):
+    '''
+    对数据进行扩展
+    '''
+    ## 初始化
+    out_data = ori_data.copy()
+    out_num = ori_data.to_numpy()
+    out_str = ori_data.columns.to_numpy()
+
+    ## 变换：[x1, x2, x3, ...] -&gt; [[x1], [x2], [x3],...]
+    out_num = np.hsplit(out_num, out_num.shape[1])
+    out_str = np.hsplit(out_str, out_str.shape[0])
+
+    ## 幂
+    for index, name in enumerate(out_str):
+
+        num_p1, str_p1 = power(out_num[index], name, 1/2)
+        num_p2, str_p2 = power(out_num[index], name, 2)
+        num_p3, str_p3 = power(out_num[index], name, 1/3)
+        num_p4, str_p4 = power(out_num[index], name, 3)
+        out_num[index] = np.hstack((out_num[index], num_p1, 
+                                    num_p2, num_p3, num_p4))
+        out_str[index] = np.hstack((out_str[index], str_p1,
+                                    str_p2, str_p3, str_p4))
+
+        num_b, str_b = power(out_num[index], out_str[index], -1)
+        out_num[index] = np.hstack((out_num[index], num_b))
+        out_str[index] = np.hstack((out_str[index], str_b))
+
+    ## 组合
+    # 返回所有组合的可能
+    combinations = list(itertools.combinations(range(len(out_num)), 2))
+    # 对每一种组合进行计算
+    for combination in combinations:
+        # 取出一个组合中对应特征的索引
+        idx1, idx2 = combination
+        # 计算组合特征
+        num_c, str_c = combine(out_num[idx1], out_num[idx2],
+                               out_str[idx1], out_str[idx2])
+        # 将组合特征添加到结果中
+        out_num.append(num_c)
+        out_str.append(str_c)
+
+    #三元组合
+    tri_combinations = list(itertools.combinations(range(len(out_num)), 3))
+
+# 处理每个三元组合
+    for combination in tri_combinations:
+        # 取出三元组组合中的对应特征的索引
+        idx1, idx2, idx3 = combination
+        # 计算三元组合特征
+        num_t, str_t = triple_combine(out_num[idx1], out_num[idx2], out_num[idx3],
+                                      out_str[idx1], out_str[idx2], out_str[idx3])
+        # 将组合特征添加到结果中
+        out_num.append(num_t)
+        out_str.append(str_t)
+
+#指数和对数变换
+    for index, name in enumerate(out_str):
+        num_exp, str_exp = exp_transform(out_num[index], name)
+        num_log, str_log = log_transform(out_num[index], name)
+        out_num[index] = np.hstack((out_num[index], num_exp, num_log))
+        out_str[index] = np.hstack((out_str[index], str_exp, str_log))
+
+    ## 整合数据
+    out_num = np.hstack(out_num)
+    out_str = np.hstack(out_str)
+    out_data = pd.DataFrame(out_num, columns=out_str)
+
+    ## 删除异常数据
+    out_data = out_data.loc[:, ~(out_data.isna().any() | \
+                                  out_data.apply(np.isinf).any())]
+    out_data = out_data.loc[:, ~out_data.columns.duplicated()]
+
+    return out_data
+
+def power(in_num:ND, in_name:ND, p):
+    '''
+    对数据进行幂运算
+    '''
+    if len(in_num.shape) == 1:
+        in_num = in_num.reshape(-1, 1)
+
+    out_num = np.power(in_num, p)
+    out_name = [f"({n}**{p})" for n in in_name]
+
+    return out_num, out_name
+
+def combine(in_num1:ND, in_num2:ND, in_name1:ND, in_name2:ND):
+    '''
+    对数据进行二元组合运算'
+    '''
+    if len(in_num1.shape) == 1:
+        in_num1 = in_num1.reshape(-1, 1)
+    if len(in_num2.shape) == 1:
+        in_num2 = in_num2.reshape(-1, 1)
+
+
+    # 组合特征的数量
+    num_datapoints = in_num1.shape[0]
+    num_featurevars = in_num1.shape[1] * in_num2.shape[1]
+
+    # 初始化组合特征矩阵和名称列表
+    out_num = np.zeros((num_datapoints, num_featurevars))
+    out_name = ['']*num_featurevars
+
+
+
+    # 计算组合特征
+    idx = 0
+    for i in range(in_num1.shape[1]):
+        for j in range(in_num2.shape[1]):
+            out_num[:, idx] = in_num1[:, i] * in_num2[:, j]
+            out_name[idx] = f"({in_name1[i]}*{in_name2[j]})"
+            idx += 1
+
+    return out_num, out_name
+
+def triple_combine(in_num1: ND, in_num2: ND, in_num3: ND, in_name1: ND, in_name2: ND, in_name3: ND):
+    '''
+    对数据进行三元组合运算
+    '''
+    if len(in_num1.shape) == 1:
+        in_num1 = in_num1.reshape(-1, 1)
+    if len(in_num2.shape) == 1:
+        in_num2 = in_num2.reshape(-1, 1)
+    if len(in_num3.shape) == 1:
+        in_num3 = in_num3.reshape(-1, 1)
+
+    # 组合特征的数量
+    num_datapoints = in_num1.shape[0]
+    num_featurevars = in_num1.shape[1] * in_num2.shape[1] * in_num3.shape[1]
+
+    # 初始化组合特征矩阵和名称列表
+    out_num = np.zeros((num_datapoints, num_featurevars))
+    out_name = ['']*num_featurevars
+
+    # 计算组合特征
+    idx = 0
+    for i in range(in_num1.shape[1]):
+        for j in range(in_num2.shape[1]):
+            for k in range(in_num3.shape[1]):
+                out_num[:, idx] = in_num1[:, i] * in_num2[:, j] * in_num3[:, k]
+                out_name[idx] = f"({in_name1[i]}*{in_name2[j]}*{in_name3[k]})"
+                idx += 1
+
+    return out_num, out_name
+
+def exp_transform(in_num: ND, in_name: ND):
+    '''
+    对数据进行指数运算
+    '''
+    if len(in_num.shape) == 1:
+        in_num = in_num.reshape(-1, 1)
+
+    out_num = np.exp(in_num)
+    out_name = [f"exp({n})" for n in in_name]
+
+    return out_num, out_name
+
+def log_transform(in_num: ND, in_name: ND):
+    '''
+    对数据进行对数运算
+    '''
+    if len(in_num.shape) == 1:
+        in_num = in_num.reshape(-1, 1)
+
+    out_num = np.log(in_num + 1e-6)  # 防止 log(0) 的问题
+    out_name = [f"log({n})" for n in in_name]
+
+    return out_num, out_name</code></pre></details><details id="src10"><summary>sr411/course_impl/coefficients_fitting.py</summary><pre><code>import pandas as pd
+import numpy as np
+from numpy.typing import NDArray as ND
+import torch
+from torch.utils import data
+from torch import nn
+from .timer import Timer
+
+# 进行拟合系数的函数
+def fit(x:pd.DataFrame, y:ND, device ,method="analytical", num_epochs=100, batch_size=100, lr=0.2):
+    '''
+    系数拟合(只考虑一维情况)
+    '''
+    # 将pd数据转为np数组
+    X = torch.tensor(x.to_numpy(), device=device)
+    y = torch.tensor(y, device=device)
+
+    # 检查数据形状，若不是列向量则转为列向量
+    if len(X.shape) == 1:
+        X = X.reshape(-1, 1)
+    if len(y.shape) == 1:
+        y = y.reshape(-1, 1)
+
+    # 创造储存结果的数组
+    r2_out = [None] * (X.shape[1])
+    p_out = [None] * (X.shape[1])
+    loss_out = [None] * (X.shape[1])
+
+
+    #创建计时器
+    timer= Timer()
+    timer.start()
+
+    # X的每列数据即为y=a*f(x1,x2,..)+b中的f(x1,x2,..)方程数据
+    # 对每列数据分别拟合系数
+    for i in range(X.shape[1]):
+        # 解析解
+        if method =="analytical":
+            r2, p, loss = analytical_solving(X[:, i], y[:])
+        else:
+        # 神经网络
+            r2, p, loss = net_solving(X[:, i], y[:])
+
+        # 保存结果
+        r2_out[i] = r2
+        p_out[i] = p
+        loss_out[i] = loss
+    timer.stop()
+    fit_time=timer.cumsum
+    return r2_out, p_out, loss_out, fit_time #返回时间信息
+
+
+def get_loss(y_true, y_pred):
+    '''
+    计算损失函数
+    '''
+    return float(torch.mean((y_true - y_pred) ** 2) / 2)
+
+def get_r2(y_true, y_pred):
+    '''
+    计算R2
+    '''
+    y_true_mean = torch.mean(y_true)
+    ss_total = torch.sum((y_true - y_true_mean) ** 2)  # 总平方和
+    ss_residual = torch.sum((y_true - y_pred) ** 2)   # 残差平方和
+    return float(1 - (ss_residual / ss_total))
+
+def analytical_solving(X:torch.tensor, y:torch.tensor, lambda_reg=1e-6):
+    '''
+    lambda_reg: 正则化系数（防止 X^T X 不可逆）
+    '''
+    # 检查数据形状，若不是列向量则转为列向量
+    if len(X.shape) == 1:
+        X = X.reshape(-1, 1)
+    if len(y.shape) == 1:
+        y = y.reshape(-1, 1)
+
+    # 增加一列全为1的列，用于计算截距
+    ones = torch.ones((X.shape[0], 1), device=X.device)
+    X = torch.hstack((X, ones))
+
+    # 计算解析解
+    X_T_X = X.T @ X
+    X_T_X_reg = X_T_X + lambda_reg * torch.eye(X_T_X.shape[0], dtype=torch.float64, device=X.device)
+    X_T_y = X.T @ y
+    XTX_inv = torch.linalg.inv(X_T_X_reg)
+    p = XTX_inv @ X_T_y
+
+    r2 = get_r2(y, X @ p)
+    loss = get_loss(y, X @ p)
+
+    # 展平p
+    p = p.flatten().tolist()
+
+    return r2, p, loss
+
+def net_solving(X:torch.tensor, y:torch.tensor, num_epochs=1400, batch_size=128, lr=0.2):
+    def load_array(data_arrays, batch_size, is_train=False):
+        """
+        构造一个PyTorch数据迭代器。
+        """
+        dataset = data.TensorDataset(*data_arrays)
+        return data.DataLoader(dataset, batch_size, shuffle=is_train)
+
+    if len(X.shape) == 1:
+        X = X.reshape(-1, 1)
+    if len(y.shape) == 1:
+        y = y.reshape(-1, 1)
+
+    features = X.float()
+    labels = y.float()
+
+    # 创建数据迭代器
+    data_iter = load_array((features, labels), batch_size)
+
+    # 定义模型
+    net = nn.Sequential(nn.Linear(1, 1))
+
+    # 初始化模型参数
+    net[0].weight.data.normal_(0, 0.01)
+    net[0].bias.data.fill_(0)
+
+    # 定义损失函数和优化器
+    loss = nn.MSELoss()
+    trainer = torch.optim.SGD(net.parameters(), lr=lr)
+
+    # 训练模型
+    for epoch in range(num_epochs):
+        for X_iter, y_iter in data_iter:
+            l = loss(net(X_iter) ,y_iter)
+            trainer.zero_grad()
+            l.backward()
+            trainer.step()
+
+    # 获取模型参数
+    p = np.array([])
+    for w in net[0].weight.data.numpy():
+        p = np.append(p, w)
+
+    p = np.append(p, net[0].bias.data.numpy()[0])
+    p = p.reshape(-1, 1)
+
+    # 计算R2
+    X = np.hstack((X, np.ones((X.shape[0], 1))))
+    r2 = get_r2(y, X @ p)
+
+    # 展平p
+    p = [item for sublist in p for item in sublist]
+
+    return r2, p, float(loss(net(features), labels))</code></pre></details><details id="src11"><summary>sr411/course_impl/result_sorting.py</summary><pre><code>from .simplify_str import simplify
+from .feature_information import FeatureInformation
+import pandas as pd
+import numpy as np
+from numpy.typing import NDArray as ND
+
+
+def sort_result(num_in:ND, str_in:ND, r2:list, p:list, 
+                loss:list, n:int, num=0):
+    # 初始化
+    str_sp = np.empty(len(str_in), dtype=object)
+
+    # 简化字符串
+    for index in range(len(str_in)):
+        str_sp[index] = simplify(str_in[index])
+
+    # 根据r2排序
+    sortlist = sorted(enumerate(r2), key=lambda x: x[1], reverse=True)
+    # 得到排序后的索引
+    idx_sort = [x[0] for x in sortlist] 
+
+    # 根据排序后的索引整理输出
+    str_sp = str_sp[idx_sort]
+    num_in = num_in[:, idx_sort]
+    r2_out = [r2[i] for i in idx_sort] 
+    p_out = [p[i] for i in idx_sort]
+    loss_out = [loss[i] for i in idx_sort]
+
+    list_out = []
+    for index in range(min(n, len(str_sp))):
+        # 将结果存入FeatureInformation类中
+        list_out.append(FeatureInformation(index+1+num, 
+            pd.DataFrame(num_in[:, index], columns=[str_sp[index]]),
+            p_out[index], r2_out[index], loss_out[index]))
+        # 更新分数
+        list_out[index].update_score()
+
+    return list_out</code></pre></details><details id="src12"><summary>sr411/course_impl/feature_information.py</summary><pre><code>import pandas as pd
+# import numpy as np
+
+
+class FeatureInformation:
+    '''
+    储存每个特征的信息
+    '''
+    def __init__(self, id:int, data: pd.DataFrame, 
+                 coef=[], r2=-1, loss=0, score=0):
+        '''
+        初始化
+        '''
+        # id: 特征的id
+        # data: 特征的数据
+        # coef: 特征的系数(默认排序为[c1, b])
+        # r2: 特征的R2
+        # loss: 特征与目标量的均方误差（实际上差一个1/2）
+        # score: 特征的分数
+        self.__id = id
+        self.__data = data
+        self.__coef = [round(i, 4) for i in coef]
+        self.__score = score
+        self.__r2 = round(r2, 4)
+        self.__loss = round(loss, 4)
+
+    def get_name(self):
+        '''
+        获取特征的名称
+        '''
+        return self.__data.columns[0]
+
+    def get_id(self):
+        '''
+        获取特征的id
+        '''
+        return self.__id
+
+    def get_score(self):
+        '''
+        获取特征的分数
+        '''
+        return self.__score
+
+    def get_r2(self):
+        '''
+        获取特征的R2
+        '''
+        return self.__r2
+
+    def update_score(self):
+        '''
+        更新特征的分数
+        '''
+        self.__score = round(1/(1.01 - self.__r2), 4)
+
+    def set_coef(self, *coefs):
+        '''
+        默认排序为[c1, b]
+        '''
+        for coef in coefs:
+            self.__coef.append(round(coef, 3))
+
+    def set_r2(self, r2:float):
+        '''
+        设置特征的R2
+        '''
+        self.__r2 = round(r2, 4)
+
+    def set_loss(self, loss:float):
+        '''
+        设置特征与目标量的均方误差
+        '''
+        self.__loss = round(loss, 4)
+
+    def get_loss(self):
+        '''
+        获取特征与目标量的均方误差
+        '''
+        return self.__loss
+
+    def get_full_name(self):
+        '''
+        获取特征的完整名称
+        '''
+        return str(self.__coef[0]) + self.__data.columns[0] + '+' + str(self.__coef[1])
+
+    def get_full_data(self):
+        '''
+        获取特征的完整数据（计算系数）
+        '''
+        data_str = self.__data.columns[0]
+        data_num = self.__data[data_str].values
+
+        # 暂时只考虑一维情况
+        out_num = self.__coef[0] * data_num + self.__coef[1]
+        out_str = self.get_full_name()
+
+        return pd.DataFrame(out_num, columns=[out_str])
+</code></pre></details><details id="src13"><summary>sr411/course_impl/simplify_str.py</summary><pre><code>import sympy as sp
+
+def simplify(expr):
+    # 替换 '^' 为 '**' 以符合 SymPy 的处理规则
+    expr = expr.replace('^', '**')
+
+    # 使用 SymPy 解析表达式
+    expression = sp.nsimplify(sp.sympify(expr))
+
+    # 简化表达式
+    simplified_expr = '(' + str(expression) + ')'
+
+    return simplified_expr</code></pre></details><details id="src14"><summary>sr411/course_impl/result_displaying.py</summary><pre><code>from .feature_information import FeatureInformation
+import os
+
+
+def display_result(results: list[FeatureInformation], n: int, path):
+    '''
+    输出结果文件
+    '''
+
+    log = ''
+    str_show = [['id', 'r2', 'loss', 'score', 'model']]
+
+    # 输出前n个结果
+    for ind in range(min(n, len(results))):
+        result = results[ind]
+        str_show.append([result.get_id(), result.get_r2(), 
+                         result.get_loss(), result.get_score(), 
+                         result.get_full_name()])
+
+    # 一行一行写入log中
+    for line in str_show:
+        log += '\n{:&lt;5}{:&lt;15}{:&lt;15}{:&lt;15}{}\n'.format(*line)
+
+    # 输出log
+    log_path = os.path.join(path, 'log')
+    with open(log_path, 'w', encoding='utf-8') as file:
+        file.write(log)</code></pre></details><details id="src15"><summary>sr411/course_impl/timer.py</summary><pre><code>import time
+import numpy as np
+
+class Timer:  #@save
+    """记录多次运行时间"""
+    def __init__(self):
+        self.times = []
+        self.start()
+
+    def start(self):
+        """启动计时器"""
+        self.tik = time.time()
+
+    def stop(self):
+        """停止计时器并将时间记录在列表中"""
+        self.times.append(time.time() - self.tik)
+        return self.times[-1]
+
+    def avg(self):
+        """返回平均时间"""
+        return sum(self.times) / len(self.times)
+
+    def sum(self):
+        """返回时间总和"""
+        return sum(self.times)
+
+    def cumsum(self):
+        """返回累计时间"""
+        return np.array(self.times).cumsum().tolist()</code></pre></details><details id="src16"><summary>sr411/solver_comparison.py</summary><pre><code>"""固定一个描述符，复现 7.6.3 的解析解与原尺度单线性层 SGD。
+
+从模块包根目录执行 python solver_comparison.py。输出两种求解器在同一
+训练集和留出集上的指标。loss 统一报告未加正则的半 MSE。
+"""
+import argparse
+import csv
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+
+def load_case(folder):
+    conditions = np.genfromtxt(folder / "data.csv", delimiter=",", names=True,
+                               encoding="utf-8-sig")
+    q = np.genfromtxt(folder / "focus.csv", delimiter=",", names=True,
+                      encoding="utf-8-sig")["focus"]
+    if len(q) != len(conditions):
+        raise ValueError("两张表的行数必须相同。")
+    phi = conditions["gam"] * np.cbrt(conditions["alpl"]) / conditions["ras"]
+    return phi, q
+
+
+def fit_and_compare(phi, q):
+    perm = np.random.default_rng(2026).permutation(len(q))
+    n_test = int(np.ceil(0.2 * len(q)))
+    # DataLoader 默认不打乱批次；按原始行序组织同一批训练样本。
+    train = np.sort(perm[n_test:])
+    test = np.sort(perm[:n_test])
+    h = np.column_stack((phi[train], np.ones(len(train))))
+    params = np.linalg.solve(h.T @ h + 1e-6 * np.eye(2), h.T @ q[train])
+    rows = []
+
+    def record(solver, epochs, a, b):
+        row = dict(solver=solver, epochs=epochs, slope=a, intercept=b,
+                   first_prediction=a * phi[0] + b)
+        for name, idx in (("train", train), ("test", test)):
+            mse = np.mean((a * phi[idx] + b - q[idx]) ** 2)
+            row[name + "_half_mse"] = mse / 2
+            row[name + "_rmse"] = np.sqrt(mse)
+            row[name + "_r2"] = 1 - mse / q[idx].var()
+        rows.append(row)
+
+    record("analytical", 0, *params)
+    torch.manual_seed(2026)
+    x = torch.tensor(phi[train, None], dtype=torch.float32)
+    y = torch.tensor(q[train, None], dtype=torch.float32)
+    loader = DataLoader(TensorDataset(x, y), batch_size=128, shuffle=False)
+    net = nn.Linear(1, 1)
+    with torch.no_grad():
+        net.weight.normal_(0, 0.01)
+        net.bias.zero_()
+    opt = torch.optim.SGD(net.parameters(), lr=0.2)
+    loss_fn = nn.MSELoss()
+    for epoch in range(1, 1401):
+        for xb, yb in loader:
+            opt.zero_grad()
+            loss_fn(net(xb), yb).backward()
+            opt.step()
+        if epoch in {1, 10, 50, 200, 600, 1400}:
+            record("sgd", epoch, net.weight.item(), net.bias.item())
+    return rows
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=here)
+    parser.add_argument("--output", type=Path,
+                        default=here / "outputs" / "solver_comparison.csv")
+    args = parser.parse_args()
+    rows = fit_and_compare(*load_case(args.data_dir))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w", encoding="utf-8", newline="") as sink:
+        writer = csv.DictWriter(sink, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    for row in (rows[0], rows[-1]):
+        print(f"{row['solver']}: a={row['slope']:.6f}, b={row['intercept']:.6f}, "
+              f"train R2={row['train_r2']:.6f}, train RMSE={row['train_rmse']:.6f}")
+    print(args.output.resolve())
+
+
+if __name__ == "__main__":
+    main()</code></pre></details><details id="src17"><summary>sr411/make_chapter_figures.py</summary><pre><code>"""从本节模块化程序的输出及两份配对样本表重绘教材图4.10-1至4.10-8。"""
+from argparse import ArgumentParser
+from pathlib import Path
+import json
+
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+from matplotlib import font_manager
+from matplotlib.patches import Rectangle, FancyArrowPatch
+from matplotlib.ticker import MaxNLocator
+import numpy as np
+import pandas as pd
+
+BLUE="#326C83"
+RUST="#A35D35"
+INK="#253E47"
+MUTED="#59717A"
+GRAY="#A1B0B2"
+PALE="#E7EFF1"
+WARM="#F5EAE0"
+GRID="#D5DEE0"
+W=6.35
+
+def setup():
+    families={font.name for font in font_manager.fontManager.ttflist}
+    chinese=next((f for f in ("Microsoft YaHei","Noto Sans CJK SC","Source Han Sans SC","PingFang SC","SimHei","WenQuanYi Zen Hei") if f in families),None)
+    if not chinese:
+        raise RuntimeError("请先安装思源黑体或微软雅黑等中文字体。")
+    latin="Times New Roman" if "Times New Roman" in families else "DejaVu Serif"
+    plt.rcParams.update({"font.family":[chinese,latin],"mathtext.fontset":"stix",
+        "font.size":9.5,"axes.labelsize":10,"axes.titlesize":10.5,"axes.titleweight":"normal",
+        "xtick.labelsize":8.7,"ytick.labelsize":8.7,"legend.fontsize":8.8,
+        "axes.edgecolor":MUTED,"axes.labelcolor":INK,"text.color":INK,
+        "xtick.color":INK,"ytick.color":INK,"axes.linewidth":.65,"xtick.direction":"in",
+        "ytick.direction":"in","xtick.major.size":3,"ytick.major.size":3,
+        "legend.frameon":False,"axes.unicode_minus":False,"savefig.facecolor":"white"})
+
+def stage(fig,bounds=(0,0,1,1)):
+    a=fig.add_axes(bounds); a.set(xlim=(0,1),ylim=(0,1)); a.axis("off"); return a
+
+def txt(a,x,y,s,ha="center",size=10,c=INK,**kw):
+    return a.text(x,y,s,color=c,ha=ha,va="center",fontsize=size,**kw)
+
+def panel(a,s):
+    a.set_title(s,loc="left",pad=7)
+
+def box(a,xy,w,h,name,note="",accent=False):
+    x,y=xy; c=RUST if accent else BLUE
+    a.add_patch(Rectangle(xy,w,h,facecolor=WARM if accent else PALE,edgecolor=c,lw=.8))
+    txt(a,x+w/2,y+h*(.67 if note else .5),name,size=9.4)
+    if note:txt(a,x+w/2,y+h*.28,note,size=8.7,c=c)
+
+def arrow(a,start,end,color=BLUE,ms=8):
+    a.add_patch(FancyArrowPatch(start,end,arrowstyle="-|&gt;",mutation_scale=ms,
+        lw=1.0,color=color,shrinkA=0,shrinkB=0))
+
+def line(a,points,color=BLUE):
+    x,y=zip(*points);a.plot(x,y,color=color,lw=.95,solid_capstyle="round")
+
+def fig2(data,y):
+    fields=[("omeg",r"$\Omega$"),("gam",r"$\gamma$"),("ras",r"$R$"),
+            ("alpl",r"$\alpha$"),("kT",r"$k_{\rm B}T$"),("focus",r"$q$")]
+    vals=[data[key].to_numpy() if key!="focus" else y for key,_ in fields]
+    f=plt.figure(figsize=(W,2.25));a=stage(f,(.004,.00,.99,1))
+    for x,s,h in [(.025,"CSV 字段","left"),(.215,"符号","center"),(.365,"第一行","right"),
+                  (.49,"最小值","right"),(.71,"首行在观测范围内的位置","center"),(.968,"最大值","right")]:
+        txt(a,x,.944,s,h,size=9.3,c=MUTED)
+    for j,((key,sym),v) in enumerate(zip(fields,vals)):
+        y0=.82-.14*j;c=RUST if key=="focus" else BLUE
+        if key=="focus":
+            a.add_patch(Rectangle((.011,y0-.062),.975,.124,fc=WARM,ec="none"))
+        else:
+            a.hlines(y0-.07,.012,.982,color=GRID,lw=.55)
+        txt(a,.028,y0,key,"left",size=9.8,c=c)
+        txt(a,.218,y0,sym,size=11,c=c)
+        txt(a,.363,y0,f"{v[0]:.6f}","right",size=9.7)
+        txt(a,.495,y0,f"{v.min():.4g}","right",size=9.15)
+        txt(a,.975,y0,f"{v.max():.4g}","right",size=9.15)
+        xlo,xhi=.53,.857
+        a.hlines(y0,xlo,xhi,color=GRAY,lw=1.2)
+        a.vlines([xlo,xhi],y0-.016,y0+.016,color=MUTED,lw=.8)
+        xspot=xlo+(v[0]-v.min())/(v.max()-v.min())*(xhi-xlo)
+        a.plot(xspot,y0,marker="o",ms=5.1,mec="white",mew=.55,mfc=c)
+    return f
+
+def fig8(y,pred,groups=None):
+    f=plt.figure(figsize=(W,2.85))
+    a=f.add_axes((.084,.18,.362,.70))
+    b=f.add_axes((.588,.18,.375,.70))
+    low=min(y.min(),pred.min(),0.0); high=np.ceil(max(y.max(),pred.max())/5)*5
+    a.plot([low,high],[low,high],ls="--",lw=.8,color=MUTED)
+    resid=y-pred
+    b.axhline(0,color=MUTED,ls="--",lw=.85)
+    if groups is None: series=[(np.ones(len(y),bool),BLUE,"样本","o")]
+    else:
+        series=[]
+        for g in dict.fromkeys(["train","test",*groups]):
+            c,m,label={"train":(BLUE,"o","训练"),"test":(RUST,"^","留出"),"validation":("#65734E","s","验证")}.get(g,(MUTED,"o",str(g)))
+            series.append((groups==g,c,label,m))
+    for mask,c,lab,m in series:
+        a.scatter(pred[mask],y[mask],s=6.5,c=c,ec="none",alpha=.53 if m=="o" else .75,marker=m,label=lab)
+        b.scatter(pred[mask],resid[mask],s=6.5,c=c,ec="none",alpha=.53 if m=="o" else .75,marker=m)
+    a.set(xlim=(low,high),ylim=(low,high),xlabel=r"预测生长级数 $\hat q$",ylabel=r"样本生长级数 $q$",aspect="equal")
+    b.set(xlabel=r"预测生长级数 $\hat q$",ylabel=r"残差 $q-\hat q$")
+    a.scatter(pred[0],y[0],s=24,fc="none",ec=RUST,lw=.95);b.scatter(pred[0],resid[0],s=24,fc="none",ec=RUST,lw=.95)
+    panel(a,"预测与样本的一致性");panel(b,"残差随预测值的变化")
+    if groups is not None:a.legend(loc="upper left",handletextpad=.2)
+    return f
+def fig1(n,ntrain,ntest,nseed,nparents,nallowed,nfinal):
+    f=plt.figure(figsize=(W,2.30))
+    a=stage(f,(.004,.02,.992,.96));width=.211;h=.27;lefts=[.007,.262,.517,.772]
+    upper=[("样本预处理",f"训练 {ntrain} · 留出 {ntest}"),
+           ("表达式生成",f"{nseed:,} 个初始幂积"),
+           ("筛选与参数优化","SIS → 逐列回归"),
+           ("选择父节点",f"保留 {nparents} 个父式")]
+    lower=[("化简与验证","同值检验 · 留出预测"),
+           ("拟合与最终选择",f"{nfinal} 个入选式"),
+           ("物理约束",f"{nallowed} 个无量纲式"),
+           ("反馈扩展","父式 × 未用特征")]
+    for i,x in enumerate(lefts):
+        box(a,(x,.58),width,h,*upper[i])
+        box(a,(x,.14),width,h,*lower[i],accent=i==2)
+        if i&lt;3:
+            arrow(a,(x+width,.715),(lefts[i+1],.715))
+            arrow(a,(lefts[i+1],.275),(x+width,.275))
+    arrow(a,(lefts[-1]+width/2,.58),(lefts[-1]+width/2,.41))
+    return f
+
+def fig3(x,seed,chosen):
+    f=plt.figure(figsize=(W,2.15));a=stage(f)
+    txt(a,.012,.935,"首轮幂积库","left",size=10.4)
+    items=[("单变量","5 × 10","50"),("双变量","10 × 10²","1 000"),("三变量","10 × 10³","10 000")]
+    for i,(name,count,total) in enumerate(items):
+        y=.76-.2*i
+        txt(a,.016,y,name,"left",size=9.4);txt(a,.184,y,count,size=9.4);txt(a,.335,y,total,"right",size=10,c=BLUE)
+        a.hlines(y-.088,.015,.344,color=GRID,lw=.6)
+    txt(a,.016,.13,"总数","left",size=9.8);txt(a,.335,.13,"11 050","right",size=10.2,c=BLUE)
+    a.vlines(.39,.1,.91,color=GRID,lw=.65)
+    txt(a,.423,.935,"一条实际生成路径","left",size=10.4)
+    box(a,(.422,.565),.26,.24,r"$\gamma\alpha^{1/3}/R$",f"首行 {seed[0]:.6f}")
+    box(a,(.728,.565),.25,.24,r"$\Omega/(k_{\rm B}T)$",f"首行 {x.omeg.iloc[0]/x.kT.iloc[0]:.3f}")
+    line(a,[(.552,.565),(.552,.465),(.696,.465)])
+    line(a,[(.853,.565),(.853,.465),(.696,.465)])
+    arrow(a,(.696,.465),(.696,.377))
+    box(a,(.489,.09),.418,.284,r"$\Omega\gamma\alpha^{1/3}/(Rk_{\rm B}T)$",f"首行 {chosen[0]:.6f}",True)
+    return f
+
+def fig4(phi,y,group,model,solvers):
+    f=plt.figure(figsize=(W,2.35))
+    a=f.add_axes((.082,.225,.401,.64))
+    b=f.add_axes((.608,.225,.368,.64))
+    train=(group=="train")
+    typ=solvers[solvers.solver=="sgd"]
+    reg=solvers[solvers.solver!="sgd"].iloc[0]
+    a.scatter(phi[train],y[train],s=6.8,color=BLUE,alpha=.46,edgecolors="none")
+    lo,hi=phi[train].min(),phi[train].max()
+    a.plot([lo,hi],model.slope*np.array([lo,hi])+model.intercept,color=RUST,lw=1.2)
+    a.scatter(phi[0],y[0],s=28,fc="none",ec=RUST,lw=.9)
+    a.set(xlabel=r"父描述符 $\gamma\alpha^{1/3}/R$",ylabel="训练样本 $q$")
+    panel(a,"同一描述符的解析拟合")
+    b.axhline(reg.train_rmse,color=RUST,lw=1.15,ls="--",label="解析解")
+    b.plot(typ.epochs,typ.train_rmse,"o-",lw=1.1,ms=4,color=BLUE,label="线性层 SGD")
+    b.set(xscale="log",xlabel="训练轮数（对数刻度）",ylabel="训练 RMSE")
+    b.set_xticks([1,10,100,1000],labels=["1","10","100","1000"])
+    b.legend(loc="center right",fontsize=8.4)
+    panel(b,"参数求解过程")
+    return f
+
+def fig5(count,admitted):
+    f=plt.figure(figsize=(W,2.15));a=stage(f)
+    txt(a,.015,.925,"候选描述符","left",size=10.1)
+    txt(a,.49,.925,r"能量指数 $e_E$",size=9.5)
+    txt(a,.68,.925,r"长度指数 $e_L$",size=9.5)
+    txt(a,.882,.925,"终选资格",size=9.5)
+    checks=[(r"$\gamma\alpha^{1/3}/R$",r"$+1$",r"$-3$","仅作父式",BLUE),
+            (r"$\Omega/(k_{\rm B}T)$",r"$-1$",r"$+3$","单独不通过",BLUE),
+            (r"$\Omega\gamma\alpha^{1/3}/(Rk_{\rm B}T)$",r"$0$",r"$0$","通过",RUST)]
+    for j,(s,e,l,ok,c) in enumerate(checks):
+        y=.70-.236*j
+        if j==2:a.add_patch(Rectangle((.012,y-.09),.97,.18,fc=WARM,ec="none"))
+        a.hlines(y+.123,.012,.982,color=GRID,lw=.7)
+        txt(a,.022,y,s,"left",size=12,c=c);txt(a,.49,y,e,size=11);txt(a,.68,y,l,size=11);txt(a,.882,y,ok,size=10,c=c)
+    txt(a,.013,.055,f"全部候选     {count:,} 个",ha="left",size=9.4,c=MUTED)
+    arrow(a,(.432,.055),(.563,.055),color=RUST)
+    txt(a,.975,.055,f"{admitted:,} 个通过",ha="right",size=9.4,c=RUST)
+    return f
+
+def human_term(key):
+    # 从字段指数向量排印公式，排列顺序与输入表一致。
+    from fractions import Fraction
+    symbols=(r"\Omega",r"\gamma","R",r"\alpha",r"(k_{\rm B}T)")
+    exps=[Fraction(int(v),6) for v in str(key).split(",")]
+    num,den=[],[]
+    for s,p in zip(symbols,exps):
+        if p:
+            q=abs(p);piece=s if q==1 else s+"^{"+str(q)+"}"
+            (num if p&gt;0 else den).append(piece)
+    n="".join(num) or "1";d="".join(den)
+    return "$"+(n+"/("+d+")" if len(den)&gt;1 else n+"/"+d if den else n)+"$"
+
+def fig6(first,final):
+    f=plt.figure(figsize=(W,2.47))
+    a=f.add_axes((.083,.205,.34,.655))
+    b=f.add_axes((.672,.205,.277,.655))
+    a.plot(final["rank"],final.r2,color=BLUE,lw=1.15)
+    a.scatter(final["rank"].iloc[:4],final.r2.iloc[:4],s=15,color=[RUST,BLUE,BLUE,BLUE],zorder=3)
+    a.set(xlabel="候选名次",ylabel=r"训练 $R^2$",ylim=(0,1.03),xlim=(0,final["rank"].max()+1))
+    panel(a,"全体入选公式的排序")
+    tab=final.head(4)
+    notations=["$B"+r"\alpha^{1/3}$","$B"+r"\alpha^{1/2}$",r"$B\alpha$",r"$B^{1/2}\alpha^{1/3}$"]
+    expected=["6,6,-6,2,-6","6,6,-6,3,-6","6,6,-6,6,-6","3,3,-3,2,-3"]
+    if list(tab.powers6)!=expected:
+        notations=[human_term(key) for key in tab.powers6]
+    yy=np.arange(len(tab));vals=tab.rmse.to_numpy()
+    for k,(i,v) in enumerate(zip(yy,vals)):
+        c=RUST if k==0 else BLUE
+        b.hlines(i,0,v,color=c,lw=1);b.scatter(v,i,s=21,c=c)
+        b.annotate(f"{v:.3f}",(v,i),xytext=(3,0),textcoords="offset points",va="center",size=8)
+    b.set(ylim=(3.55,-.55),yticks=yy,yticklabels=notations,xlabel="训练 RMSE",xlim=(0,1.68))
+    b.tick_params(axis="y",length=0,pad=4)
+    panel(b,"前四名的误差")
+    return f
+
+def fig7(pred,raw_name):
+    f=plt.figure(figsize=(W,2.27));a=stage(f)
+    txt(a,.014,.935,"结构与数值的双重核对","left",size=10.4)
+    txt(a,.017,.730,"生成路径","left",size=9.6,c=MUTED)
+    txt(a,.017,.535,"规范形式","left",size=9.6,c=MUTED)
+    txt(a,.175,.731,r"$(\gamma\,R^{-1}\alpha^{1/3})\,(\Omega\,(k_{\rm B}T)^{-1})$","left",size=12)
+    txt(a,.175,.532,r"$\alpha^{1/3}\gamma\Omega/(Rk_{\rm B}T)$","left",size=12,c=RUST)
+    a.vlines(.553,.12,.84,color=GRID,lw=.7)
+    txt(a,.589,.759,"行号","left",size=9.2,c=MUTED)
+    txt(a,.813,.759,r"原 $\phi$","right",size=9.4,c=MUTED)
+    txt(a,.977,.759,r"化简后 $\phi$","right",size=9.4,c=MUTED)
+    for j,row in pred.head(3).reset_index(drop=True).iterrows():
+        yy=.60-j*.151;a.hlines(yy+.071,.587,.978,color=GRID,lw=.5)
+        txt(a,.603,yy,str(int(row.row_id)),"left",size=9.6);txt(a,.813,yy,f"{row.phi:.6f}","right",size=9.6)
+        txt(a,.977,yy,f"{row.phi_simple:.6f}","right",size=9.6,c=RUST)
+    err=np.max(np.abs(pred.phi-pred.phi_simple));erq=np.max(np.abs(pred.q_hat-pred.q_hat_simple))
+    txt(a,.017,.259,f"全部 {len(pred)} 行的最大绝对差","left",size=9.3,c=MUTED)
+    # CSV 序列化的末位可能变化，精确差值优先采用入口汇总。
+    return f,a,err,erq
+CAPTIONS={
+"1":"符号回归各模块的协作及本次运行的数据流。上排从左至右拟合首轮描述符并保留父式，下排从右至左扩展、检验量纲、筛选与拟合，最后化简并在留出行上验证。",
+"2":"两张 CSV 按行配对得到的首组条件与生长级数。每条短横线单独对应本行变量在 973 个样本中的最小值和最大值，圆点定位首行。各字段沿用原数据的数值标度。",
+"3":"从首轮幂积到反馈扩展的实例。首轮枚举不同原变量的一元、二元和三元幂积；右侧追踪训练集上保留下来的父式，附加两个尚未使用的变量后得到子式。框内数值均取第一条记录。",
+"4":"固定同一父描述符后比较两种参数求解方法。左图以 778 条训练记录估计直线，圆圈标出第一行。右图记录原尺度线性层 SGD 在六个训练轮次的 RMSE，虚线为解析拟合的训练 RMSE。",
+"5":"最终描述符的能量与长度量纲检验。父式和互补因子单独使用时均有量纲，乘积的两个净指数为零。准入门只约束终选表达式，允许有量纲的中间节点生成后代。",
+"6":"在训练集上选择模型。左图按未舍入的训练 R² 排列物理约束及 SIS 筛选后拟合的 50 个候选，右图列出前四名的训练 RMSE。记 B＝γΩ/(RkBT)。195 条留出记录均未参与此次排名。",
+"7":"从父式与互补因子相乘的路径恢复简式，并在全部 973 行回代。右侧逐行对照前三个描述符值，最大绝对差根据程序的全精度数组计算。该检查针对当前数据和正值定义域。",
+"8":"完整入口的预测与残差。左图将样本生长级数与冻结公式的预测值比较，虚线表示二者相等。右图的残差按样本值减预测值计算。两面板区分 778 条训练记录与 195 条留出记录，空圈标出第一行。"}
+
+def generate(package,out):
+    setup(); out.mkdir(exist_ok=True,parents=True)
+    run=package/"outputs"/"holdout"
+    report=json.loads((run/"summary.json").read_text("utf-8-sig"))
+    trace=json.loads((run/"trace.json").read_text("utf-8-sig"))
+    first=pd.read_csv(run/"seed_fits.csv");final=pd.read_csv(run/"final_fits.csv")
+    data=pd.read_csv(package/"data.csv"); y=pd.read_csv(package/"focus.csv").focus.to_numpy()
+    pred=pd.read_csv(run/"predictions.csv");group=pred.split.to_numpy()
+    assert np.array_equal(pred.row_id,np.arange(1,len(y)+1)) and np.allclose(pred.q,y)
+    dims=pd.read_csv(run/"dimensions.csv").set_index("powers6")
+    for key,expected in (("0,6,-6,2,0",(6,-18)),("6,0,0,0,-6",(-6,18)),("6,6,-6,2,-6",(0,0))):
+        row=dims.loc[key]; assert (row.E6,row.L6)==expected
+    assert trace["parent_powers6"]=="0,6,-6,2,0" and trace["powers6"]=="6,6,-6,2,-6"
+    parent=first.set_index("powers6").loc[trace["parent_powers6"]]
+    parent_values=(data.gam*np.cbrt(data.alpl)/data.ras).to_numpy()
+    np.testing.assert_allclose(trace["parent_row1_phi"],parent_values[0])
+    solvers=pd.read_csv(package/"outputs"/"solver_comparison.csv")
+    f7,a7,_,_=fig7(pred,trace["raw"])
+    t1=trace["max_abs_phi_difference"];t2=trace["max_abs_prediction_difference"]
+    txt(a7,.017,.142,rf"描述符  {t1:.2e}     预测值  {t2:.2e}","left",9.4,RUST)
+    figures=[fig1(report["n"],report["train_n"],report["test_n"],report["seed_candidates"],
+                  report["parents"],report["physical_candidates"],report["final_fitted"]),
+        fig2(data,y),fig3(data,parent_values,pred.phi.to_numpy()),
+        fig4(parent_values,y,group,parent,solvers),fig5(len(dims),int(dims.allowed.sum())),
+        fig6(first,final),f7,fig8(y,pred.q_hat.to_numpy(),group)]
+    for i,fig in enumerate(figures,1):
+        fig.savefig(out/f"fig{i}.png",dpi=360)
+        plt.close(fig)
+    (out/"captions.json").write_text(json.dumps(CAPTIONS,ensure_ascii=False,indent=2),encoding="utf-8")
+
+if __name__=="__main__":
+    here=Path(__file__).resolve().parent
+    parser=ArgumentParser(description=__doc__)
+    parser.add_argument("--package",type=Path,default=here)
+    parser.add_argument("--output",type=Path)
+    args=parser.parse_args()
+    generate(args.package,args.output or args.package/"outputs"/"chapter_figures")</code></pre></details><div class="bar"><a href="downloads/chapter4-nov.zip" class="main">下载完整包 · 3.49 MB</a><a href="downloads/index.html#sr411" class="">浏览文件</a><a href="program.html" class="">环境与目录</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

@@ -1,0 +1,50 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>生成模拟数据 · 符号回归</title><link rel="stylesheet" href="../reader.css"><body><nav><a href="../../index.html">第四章　符号回归</a><a href="../index.html#sr410">程序与数据目录</a></nav><main><h1>生成模拟数据</h1><p class="sub">sr410/make_benchmark.py</p><p>在压缩包解压后的根目录执行</p><pre class="wrap">python sr410/make_benchmark.py</pre><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">from pathlib import Path
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use("Agg")
+import matplotlib.pyplot as plt
+SEED=20260818; rng=np.random.default_rng(SEED); out=Path(__file__).resolve().parent / "data"; out.mkdir(exist_ok=True)
+ 
+def lhs(n,bounds):
+    u=(np.arange(n)[:,None]+rng.random((n,len(bounds))))/n
+    for j in range(len(bounds)): rng.shuffle(u[:,j])
+    lo=np.array([a for a,b in bounds]); hi=np.array([b for a,b in bounds])
+    return lo+u*(hi-lo)
+ 
+<span class="cm"># 48 independent conditions: T, D, gamma, delta_c, R0</span>
+q=lhs(48,[(500,900),(0.5e-18,2e-18),(0.5,1.5),(0.01,0.05),(4,8)])
+cfg=pd.DataFrame(q,columns=["temperature_K","D_m2_s","gamma_J_m2","delta_c","R0_nm"])
+cfg.insert(0,"trajectory_id",[f"M{i:03d}" for i in range(48)])
+cfg["condition_split"]=np.where(np.arange(48)&lt;36,"train",np.where(np.arange(48)&lt;42,"validation","test"))
+Kref=0.30
+cfg["K_nm3_s"]=Kref*(cfg.D_m2_s/1e-18)*(cfg.gamma_J_m2/1.0)*(cfg.delta_c/0.03)/(cfg.temperature_K/700)
+cfg["random_seed"]=SEED; cfg.to_csv(out/"condition_config.csv",index=False)
+ 
+t=np.linspace(0,600,61); rows=[]
+for c in cfg.itertuples(index=False):
+    Rtrue=(c.R0_nm**3+c.K_nm3_s*t)**(1/3)
+    for level,sigma in [("none",0.0),("low",0.01),("medium",0.03)]:
+        eps=rng.normal(0,sigma,len(t)); Robs=np.clip(Rtrue*(1+eps),0.05,None)
+        for i,ti in enumerate(t):
+            split="train" if ti&lt;=360 else ("validation" if ti&lt;=480 else "test")
+            rows.append([f"{c.trajectory_id}_{level}_{i:03d}",c.trajectory_id,"analytic_baseline",
+                         split,c.condition_split,ti,c.R0_nm,Rtrue[i],eps[i],Robs[i],c.temperature_K,
+                         c.D_m2_s,c.gamma_J_m2,c.delta_c,c.K_nm3_s,level,SEED])
+cols=["sample_id","trajectory_id","mechanism","time_split","condition_split","time_s","R0_nm",
+      "R_true_nm","relative_noise","R_observed_nm","temperature_K","D_m2_s","gamma_J_m2",
+      "delta_c","K_true_nm3_s","noise_level","random_seed"]
+data=pd.DataFrame(rows,columns=cols); data.to_csv(out/"analytic_dataset.csv",index=False)
+ 
+<span class="cm"># Basic moments for a particle snapshot. For a normalized distribution divide by M0 where needed.</span>
+r0=np.exp(rng.normal(np.log(5.0),0.22,1200))
+moments={f"M{k}":float(np.sum(r0**k)) for k in range(4)}
+pd.DataFrame([moments]).to_csv(out/"initial_moments.csv",index=False)
+ 
+<span class="cm"># Ordered overview; clean truth and observations remain separate columns.</span>
+g=data.query("trajectory_id=='M000'")
+for level in ["none","low","medium"]:
+    z=g[g.noise_level==level]; plt.plot(z.time_s,z.R_observed_nm,label=level)
+plt.xlabel("time (s)"); plt.ylabel("R observed (nm)"); plt.legend(); plt.tight_layout()
+plt.savefig(out/"data_overview.png",dpi=220); plt.close()
+print({"rows":len(data),"conditions":len(cfg),"seed":SEED,"moments":moments})</pre><div class="actions"><a class="cta" href="../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../index.html#sr410">返回程序与数据目录</a></footer><script src="../reader.js"></script></body></html>

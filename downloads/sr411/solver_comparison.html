@@ -1,0 +1,89 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>参数求解方法比较 · 符号回归</title><link rel="stylesheet" href="../reader.css"><body><nav><a href="../../index.html">第四章　符号回归</a><a href="../index.html#sr411">程序与数据目录</a></nav><main><h1>参数求解方法比较</h1><p class="sub">sr411/solver_comparison.py</p><p>固定同一父式，比较解析法与随机梯度下降的参数和误差。epochs 表示迭代轮数。</p><p>在压缩包解压后的根目录执行</p><pre class="wrap">python sr411/solver_comparison.py</pre><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">"""固定一个描述符，复现 7.6.3 的解析解与原尺度单线性层 SGD。
+
+从模块包根目录执行 python solver_comparison.py。输出两种求解器在同一
+训练集和留出集上的指标。loss 统一报告未加正则的半 MSE。
+"""
+import argparse
+import csv
+from pathlib import Path
+
+import numpy as np
+import torch
+from torch import nn
+from torch.utils.data import DataLoader, TensorDataset
+
+
+def load_case(folder):
+    conditions = np.genfromtxt(folder / "data.csv", delimiter=",", names=True,
+                               encoding="utf-8-sig")
+    q = np.genfromtxt(folder / "focus.csv", delimiter=",", names=True,
+                      encoding="utf-8-sig")["focus"]
+    if len(q) != len(conditions):
+        raise ValueError("两张表的行数必须相同。")
+    phi = conditions["gam"] * np.cbrt(conditions["alpl"]) / conditions["ras"]
+    return phi, q
+
+
+def fit_and_compare(phi, q):
+    perm = np.random.default_rng(2026).permutation(len(q))
+    n_test = int(np.ceil(0.2 * len(q)))
+<span class="cm">    # DataLoader 默认不打乱批次；按原始行序组织同一批训练样本。</span>
+    train = np.sort(perm[n_test:])
+    test = np.sort(perm[:n_test])
+    h = np.column_stack((phi[train], np.ones(len(train))))
+    params = np.linalg.solve(h.T @ h + 1e-6 * np.eye(2), h.T @ q[train])
+    rows = []
+
+    def record(solver, epochs, a, b):
+        row = dict(solver=solver, epochs=epochs, slope=a, intercept=b,
+                   first_prediction=a * phi[0] + b)
+        for name, idx in (("train", train), ("test", test)):
+            mse = np.mean((a * phi[idx] + b - q[idx]) ** 2)
+            row[name + "_half_mse"] = mse / 2
+            row[name + "_rmse"] = np.sqrt(mse)
+            row[name + "_r2"] = 1 - mse / q[idx].var()
+        rows.append(row)
+
+    record("analytical", 0, *params)
+    torch.manual_seed(2026)
+    x = torch.tensor(phi[train, None], dtype=torch.float32)
+    y = torch.tensor(q[train, None], dtype=torch.float32)
+    loader = DataLoader(TensorDataset(x, y), batch_size=128, shuffle=False)
+    net = nn.Linear(1, 1)
+    with torch.no_grad():
+        net.weight.normal_(0, 0.01)
+        net.bias.zero_()
+    opt = torch.optim.SGD(net.parameters(), lr=0.2)
+    loss_fn = nn.MSELoss()
+    for epoch in range(1, 1401):
+        for xb, yb in loader:
+            opt.zero_grad()
+            loss_fn(net(xb), yb).backward()
+            opt.step()
+        if epoch in {1, 10, 50, 200, 600, 1400}:
+            record("sgd", epoch, net.weight.item(), net.bias.item())
+    return rows
+
+
+def main():
+    here = Path(__file__).resolve().parent
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--data-dir", type=Path, default=here)
+    parser.add_argument("--output", type=Path,
+                        default=here / "outputs" / "solver_comparison.csv")
+    args = parser.parse_args()
+    rows = fit_and_compare(*load_case(args.data_dir))
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    with args.output.open("w", encoding="utf-8", newline="") as sink:
+        writer = csv.DictWriter(sink, fieldnames=rows[0])
+        writer.writeheader()
+        writer.writerows(rows)
+    for row in (rows[0], rows[-1]):
+        print(f"{row['solver']}: a={row['slope']:.6f}, b={row['intercept']:.6f}, "
+              f"train R2={row['train_r2']:.6f}, train RMSE={row['train_rmse']:.6f}")
+    print(args.output.resolve())
+
+
+if __name__ == "__main__":
+    main()
+</pre><div class="actions"><a class="cta" href="../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../index.html#sr411">返回程序与数据目录</a></footer><script src="../reader.js"></script></body></html>

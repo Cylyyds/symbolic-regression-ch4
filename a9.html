@@ -1,0 +1,47 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>第 4.9 节　参考答案 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">资源 25　·　附录 A　4.9　大语言模型辅助符号回归</div><h1>第 4.9 节　参考答案</h1><p class="guide">共 12 题。点题目展开或收起解答。</p><details id="q1"><summary>第 1 题　【基础·角色】分别说明LLM 作为候选生成器、语义搜索算子和结果解释工具时可以做什么，并指出三者共同不能替代的步骤。</summary><p>生成器提出多条结构；语义算子依据反馈修改；解释工具整理假设与适用条件。三者均不能替代程序化常数优化、误差计算、物理检查和独立验证。</p></details><details id="q2"><summary>第 2 题　【基础·白名单】为y=x²+2x设计变量白名单、算子白名单、最大复杂度和结构化输出字段。</summary><p>例如V={x}，O={+，−，×，÷，平方}，节点数不超过9；输出字段包括编号、表达式、使用变量、自由常数、假设、量纲和检查项。</p></details><details id="q3"><summary>第 3 题　【判断·变量】允许变量仅为{x}，候选g(x,z)=x²+z是否合格？若z其实是常数，应如何表示与检查？</summary><p>不合格，因为z越过变量白名单。若z是待拟合常数，应统一改写为C或c₁并登记到自由常数集合，而不是保留为未声明变量。</p></details><details id="q4"><summary>第 4 题　【理解·量纲】在弹簧振子问题中判断T=m+k、T=C√(m/k)和T=Cm/k三式的量纲，并说明C可能具有的量纲。</summary><p>m与k量纲不同，不能相加；√(m/k)具有时间量纲，因此第二式中C无量纲；m/k具有T²量纲，第三式若要给出周期，则C需具有T⁻¹量纲，结构通常不如平方根自然。</p></details><details id="q5"><summary>第 5 题　【辨析·概率】为什么LLM生成概率高、文字解释完整和公式正确是三件不同的事？</summary><p>生成概率衡量模型偏好，文字完整性衡量表达形式，正确性需要数据、数学与物理证据。熟悉但不适用的经典公式可能同时具有高概率和流畅解释。</p></details><details id="q6"><summary>第 6 题　【分析·反馈】候选bx在|x|较大处系统性低估y=x²+2x。提出两种可能修改，并说明下一步程序检验。</summary><p>可将 bx 扩展为 ax²+bx，也可改为 x(x+c)。分别用训练集重新估计 a、b 或 c，再比较验证 RMSE、复杂度、外推残差的形状与量纲。单纯改变 x 的单位不能给固定线性式引入曲率。</p></details><details id="q7"><summary>第 7 题　【比较·变异】比较随机结构变异与LLM语义变异的优势、风险及保持多样性的办法。</summary><p>随机变异覆盖广且不依赖诊断，但无效候选多；语义变异更有方向但可能放大错误解释。可固定两类操作比例、去重、保留多样性和进行消融。</p></details><details id="q8"><summary>第 8 题　【搜索·分工】在LLM与MCTS或演化搜索结合时，分别列出LLM、搜索算法、常数优化器和外部评价器的职责。</summary><p>LLM提议扩展或变异；MCTS维护树统计、演化算法维护种群与多样性；优化器拟合自由常数；评价器计算误差、复杂度、定义域和物理约束。</p></details><details id="q9"><summary>第 9 题　【识别·幻觉】为语法、变量、量纲、数值、机制和文献幻觉各举一例，并给出至少一种检查方法。</summary><p>示例依次为括号缺失、引入z、异量相加、自报低误差、平均半径增长即宣布OR、虚构DOI。对应使用解析器、白名单、量纲传播、重算指标、多观测机制检验和原始出版页核验。</p></details><details id="q10"><summary>第 10 题　【设计·复现】设计一张LLM-SR实验记录表，至少包含模型版本、提示词、采样设置、原语库、候选、数据划分、优化器、评价代码和淘汰原因。</summary><p>可用一行一候选的表，字段为 run_id、模型名称与版本、提示词全文、采样温度与种子、数据版本与划分编号、可用变量及原语、原始输出、解析式、优化器及初值、评价脚本版本、验证分数、选择状态与淘汰原因。示例行可将“x²+z”记为变量白名单失败，留下原始输出，并把常数与分数列记为未计算。</p></details><details id="q11"><summary>第 11 题　【机制·OR/PMC】说明把问题预先标记为OR可能如何误导PMC数据建模。除平均半径外，应增加哪些观测来区分机制？</summary><p>OR标签会使LLM优先复述经典增长律，忽略非局部合并。应补充粒子数、完整粒径分布、分布矩、形貌事件、迁移轨迹和守恒检查，并保留混合机制。</p></details><details id="q12"><summary>第 12 题　【实践·Python】读取一组LLM候选字符串，使用AST或SymPy的受限解析检查变量和算子白名单；对通过候选优化自由常数，计算训练/验证RMSE，并记录语法失败、越界变量、非法定义域和验证误差过大的淘汰原因。不得用不受控制的eval()执行候选。最后根据两个合格候选预测差异最大的x位置提出新采样点。</summary><p>示例只允许 x、自由常数 c、d、有限小常数、加减乘法和 sqrt。对语法树递归解释；候选不进入 Python 求值器。训练集用于拟合常数，独立验证误差设限为0.25。候选间差异用于提议下一数据点，由后续观测决定哪个式子得到支持。</p><p>在这组数据上，二次候选与带固定三次修正的候选通过，验证 RMSE 分别为0和0.015632。在预先给定的 [1,2] 网格上，两者预测分歧最大的点是 x=2。</p><p>参考实现　answers/ex_4_9_12.py</p><pre><code>import ast
+import operator
+import numpy as np
+from scipy.optimize import least_squares
+legal = {ast.Add: operator.add, ast.Sub: operator.sub, ast.Mult: operator.mul}
+def run(node, x, par):
+    if isinstance(node, ast.Expression):
+        return run(node.body,x,par)
+    if isinstance(node, ast.Constant) and type(node.value) in (int,float) and abs(node.value)&lt;=100:
+        return node.value
+    if isinstance(node, ast.Name):
+        if node.id not in ('x','c','d'):
+            raise ValueError('unknown variable')
+        return {'x':x, 'c':par[0], 'd':par[1]}[node.id]
+    if isinstance(node, ast.BinOp) and type(node.op) in legal:
+        return legal[type(node.op)](run(node.left,x,par),run(node.right,x,par))
+    if (isinstance(node,ast.Call) and isinstance(node.func,ast.Name)
+            and node.func.id=='sqrt' and len(node.args)==1 and not node.keywords):
+        val = run(node.args[0],x,par)
+        if np.any(np.asarray(val)&lt;0):
+            raise ValueError('sqrt domain')
+        return np.sqrt(val)
+    raise ValueError('operator outside whitelist')
+
+x = np.linspace(-1,1,25)
+v = np.linspace(-.97,.97,24)
+target = lambda u: u*u + 2*u
+good = []
+for formula in ('x*x+c*x', 'x*x+c*x+0.1*x*x*x', 'c*x+d','sqrt(x)','x+z','x+'):
+    try:
+        tree = ast.parse(formula,mode='eval')
+        def predict(u,p):
+            z = run(tree,u,p)
+            if not np.all(np.isfinite(z)):
+                raise ValueError('non-finite')
+            return z
+        p = least_squares(lambda p: predict(x,p)-target(x),[1.,0.]).x
+        rmse = lambda u: np.sqrt(np.mean((predict(u,p)-target(u))**2))
+        train, val = rmse(x), rmse(v)
+        print(formula, p, train, val, 'keep' if val&lt;=.25 else 'validation error')
+        if val &lt;= .25:
+            good.append((tree,p))
+    except (SyntaxError,ValueError) as e:
+        print(formula,type(e).__name__,str(e))
+grid = np.linspace(1,2,21)
+p1,p2 = (run(tree,grid,p) for tree,p in good[:2])
+print('new x:',grid[np.argmax(abs(p1-p2))])</code></pre></details><div class="bar"><a href="c9.html" class="main">回顾知识点</a><a href="downloads/index.html#answers" class="">习题程序</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

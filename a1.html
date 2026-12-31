@@ -1,0 +1,11 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>第 4.1 节　参考答案 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">资源 17　·　附录 A　4.1　符号回归概述</div><h1>第 4.1 节　参考答案</h1><p class="guide">共 3 题。点题目展开或收起解答。</p><details id="q1"><summary>第 1 题　【基础·概念辨析】判断下列说法是否正确，并简述理由。（1）符号回归不需要进行参数拟合。（2）符号回归得到的最小训练误差公式就是物理定律。（3）当物理理论已经明确给出模型结构时，固定结构的参数回归通常比重新搜索公式更合适。</summary><p>（1）错误。符号回归不仅搜索表达式结构，还需要估计每个候选结构中的数值参数。</p><p>（2）错误。最低训练误差可能来自过拟合；物理定律还需通过独立数据、量纲、边界条件、适用范围和理论一致性检验。</p><p>（3）正确。当模型结构已有可靠理论依据时，直接估计参数通常更高效，也更便于开展参数不确定性分析。</p></details><details id="q2"><summary>第 2 题　【基础·计算】某物体从静止状态开始运动，测得 t/s=[1,2,3]，s/m=[3,12,27]。已知候选模型为 s=at²。</summary><p>（1）利用式（4.1-7）计算参数 a；</p><p>（2）计算模型在三个样本上的 RMSE；</p><p>（3）若将模型解释为匀加速直线运动 s=gt²/2，求 g。</p><p>计算题。由式（4.1-7）可得 a=(1²×3+2²×12+3²×27)/(1⁴+2⁴+3⁴)=294/98=3 m·s⁻²。因此模型为 s=3t²，三个预测值均与数据相同，RMSE=0。由 a=g/2 得 g=6 m·s⁻²。该数值来自教学构造数据，并非地球表面实际重力加速度的测量结果。</p></details><details id="q3"><summary>第 3 题　【实践·Python】取 t=[1,2,3,4,5]，s=[4.8,19.9,43.7,78.8,122.1]。分别建立 s=at、s=at² 和 s=at³ 三个候选模型，用最小二乘法估计 a，计算各模型的 RMSE，并输出误差最小的候选结构。说明该结果为什么仍不能单独证明自由落体定律。</summary><p>二次结构的误差最小，但这一结论只说明在给定数据、候选结构和误差指标下 t² 表现最好。要将其解释为自由落体定律，还必须确认初速度、空气阻力、重力场和测量条件，并使用独立实验检验。</p><p>按 p=1、2、3 的顺序，拟合系数分别为 20.025455、4.893769、1.055306，RMSE 分别为 16.676657、0.329239、10.951164。计算使用 a=Σ(tᵖs)/Σ(t²ᵖ)。</p><p>参考实现　answers/ex_4_1_3.py</p><pre><code>import numpy as np
+t = np.arange(1, 6, dtype=float)
+s = np.array([4.8, 19.9, 43.7, 78.8, 122.1])
+scores = []
+for p in (1, 2, 3):
+    v = t**p
+    a = v @ s / (v @ v)
+    rmse = np.sqrt(np.mean((s - a*v)**2))
+    scores.append((rmse, p))
+    print(p, round(a, 6), round(rmse, 6))
+print("best power", min(scores)[1])</code></pre></details><div class="bar"><a href="c1.html" class="main">回顾知识点</a><a href="downloads/index.html#answers" class="">习题程序</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

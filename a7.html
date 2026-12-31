@@ -1,0 +1,21 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>第 4.7 节　参考答案 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">资源 23　·　附录 A　4.7　深度符号回归与强化学习方法</div><h1>第 4.7 节　参考答案</h1><p class="guide">共 12 题。点题目展开或收起解答。</p><details id="q1"><summary>第 1 题　【基础·表示】把中缀表达式(x+1)sin y转换为前缀序列，并写出根节点及左右子树。</summary><p>前缀可写为“* + x 1 sin y”；根为乘法，左子树为x+1，右子树为sin y。</p></details><details id="q2"><summary>第 2 题　【基础·恢复】根据前缀序列“+ * x x sin y”恢复表达式树和中缀公式。</summary><p>根为加法；左子树是x×x，右子树是sin y；中缀为x²+sin y。</p></details><details id="q3"><summary>第 3 题　【基础·合法性】判断“+ x”、“+ x y z”和“* sin x C”是否为完整前缀表达式，并说明理由。</summary><p>“+ x”结束后仍缺一个参数；“+ x y z”在“+ x y”时已完成，z多余；“* sin x C”合法且对应sin(x)×C。</p></details><details id="q4"><summary>第 4 题　【计算·槽数】对序列“+ * x x * C x”逐步计算待填槽数，指出表达式在哪一步完成。</summary><p>从1开始，依次为2、3、2、1、2、1、0；第7个token生成后完成。</p></details><details id="q5"><summary>第 5 题　【理解·策略】说明RNN、LSTM与策略网络三者的关系，并解释为什么记住token历史不等于理解物理。</summary><p>RNN是循环序列模型，LSTM是其门控变体，二者可实现输出动作概率的策略网络。统计上下文不自动包含单位、守恒和机制。</p></details><details id="q6"><summary>第 6 题　【辨析·概率】区分生成概率、奖励值和公式正确性。一个高概率但低奖励候选说明了什么？</summary><p>生成概率是当前策略偏好，奖励是人为评价信号，正确性需独立证据。高概率低奖励表示策略尚未充分调整、仍在探索，或分布发生变化。</p></details><details id="q7"><summary>第 7 题　【计算·奖励】教学奖励只取1/(1+NRMSE)−0.01C。候选A的NRMSE=0.05、C=7；B的NRMSE=0.02、C=12。计算奖励并比较。</summary><p>RA=1/1.05−0.07≈0.8824；RB=1/1.02−0.12≈0.8604，因此该权重下A较高。改变复杂度权重可能改变排序。</p></details><details id="q8"><summary>第 8 题　【分析·权重】复杂度惩罚过强和过弱分别可能产生什么后果？物理惩罚过强为何也有风险？</summary><p>过弱会保留膨胀和过拟合结构，过强会漏掉真实非线性；错误或过强物理先验会把真实机制排除。</p></details><details id="q9"><summary>第 9 题　【理解·延迟奖励】为什么表达式生成属于延迟奖励问题？基线b能解决什么，不能保证什么？</summary><p>完整质量只能在树完成并优化常数后判断，早期token共享总奖励，信用分配方差较大。基线降低梯度波动，但不保证收敛或全局最优。</p></details><details id="q10"><summary>第 10 题　【理解·风险寻优】说明上部ε比例风险寻优与平均奖励优化的区别，并讨论ε过小时的潜在问题。</summary><p>平均目标提高整体期望；风险寻优强调超过(1−ε)分位点的上尾。ε过小导致有效样本少、分位点估计和梯度波动增大，并可能过早集中。</p></details><details id="q11"><summary>第 11 题　【综合·方法比较】比较强化学习式符号回归、传统GP和神经网络引导GP在搜索偏好、结构多样性与系统复杂度方面的差异。</summary><p>强化学习式方法显式学习生成分布；GP靠种群重组保持多样性；混合方法可共享经验又保留GP搜索，但训练、评价和偏置控制更复杂。</p></details><details id="q12"><summary>第 12 题　【实践·Python/OR-PMC】编写前缀表达式合法性检查器：输入token及其元数，输出每步待填槽；再对一批候选给定NRMSE和节点数，计算教学奖励并画直方图。说明只用OR式三次方合成数据训练的策略在PMC数据上可能出现哪些分布外风险。</summary><p>检查器需要同时拒绝未知 token、已闭合后的多余 token 和读完后未闭合的树。OR 单一立方律训练会使策略偏好该时间标度，PMC 或混合过程仍可能给出相似平均半径；应检验颗粒数、分布、合并事件和新条件上的表现。</p><p>参考实现　answers/ex_4_7_12.py</p><pre><code>import numpy as np
+import matplotlib.pyplot as plt
+arity = {'+':2, '*':2, 'sin':1, 'x':0, 'y':0, 'C':0}
+def slots(tokens, arity):
+    n = 1
+    path = []
+    for token in tokens:
+        if n == 0 or token not in arity:
+            return False, path
+        n += arity[token]-1
+        path.append(n)
+    return n == 0, path
+for seq in ('+ x', '+ x y z', '* sin x C', '+ * x x * C x'):
+    print(seq, slots(seq.split(),arity))
+nrmse = np.array([.05,.02,.10,.20,.15])
+nodes = np.array([7,12,6,3,5])
+reward = 1/(1+nrmse)-.01*nodes
+print(reward)
+plt.hist(reward,bins=5)
+plt.xlabel('reward'); plt.ylabel('candidates')
+plt.savefig('reward_histogram.png',bbox_inches='tight')</code></pre></details><div class="bar"><a href="c7.html" class="main">回顾知识点</a><a href="downloads/index.html#answers" class="">习题程序</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

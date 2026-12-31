@@ -1,0 +1,25 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>第 4.4 节　参考答案 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">资源 20　·　附录 A　4.4　经典遗传编程符号回归</div><h1>第 4.4 节　参考答案</h1><p class="guide">共 13 题。点题目展开或收起解答。</p><details id="q1"><summary>第 1 题　【基础·概念】分别说明个体、种群、适应度、代和演化算子的含义。为什么训练误差最低的个体不能直接称为物理定律？</summary><p>个体是一个候选表达式；种群是同代个体集合；适应度是选择用综合评价；代是一次评价与更新后的编号；演化算子包括选择、交叉和变异。低训练误差可能来自噪声拟合、复杂度过高或约束违背，必须独立验证。</p></details><details id="q2"><summary>第 2 题　【基础·辨析】判断：①full方法生成的所有树完全相同；②grow方法允许最大深度之前出现终端；③交叉后的子代一定优于父代。说明理由。</summary><p>①错，full只约束到指定深度前采用函数节点，并不固定具体算子和终端。②对。③错，交叉可能改善、恶化或产生非法/超深结构。</p></details><details id="q3"><summary>第 3 题　【基础·表达式树】按根深度为0的约定，为(x+2)(x−1)画树并计算节点数、树深度和各内部节点元数。</summary><p>有序树写作 ×(+(x,2),−(x,1))。根为乘法，左右子树分别为加法和减法。四个叶位于深度2，故共7个节点，最大深度2，三个内部节点元数均为2。</p></details><details id="q4"><summary>第 4 题　【提高·复杂度】比较x+x、2x和x+(x−x)。它们在给定数据域上是否等价？节点数和化简后复杂度如何变化？</summary><p>x+x与2x代数等价，按二元乘法编码时都为3节点；x+(x−x)=x，有5节点，化简后1节点。复杂度应尽量在规范化或化简后比较。</p></details><details id="q5"><summary>第 5 题　【基础·初始化】给定原语{+,×,x,1}和最大深度2，各画一棵符合full与grow规则的树，并说明ramped half-and-half如何增加结构多样性。</summary><p>full示例可为(x+1)×(x+1)，深度2的叶均在同层；grow示例可为x+(x×1)，左支提前终止。ramped half-and-half在多个目标深度上混合两种生成法。</p></details><details id="q6"><summary>第 6 题　【基础·计算】在 x=(0,1,2,3)、y=(0,2,6,12) 上计算 g=x+2 和 g=x²−1 的预测、MSE 和 J=MSE+0.2C。按本节规则把平方写为 x×x。</summary><p>x+2预测[2,3,4,5]，MSE=14.5，C=3，J=15.1；x²−1预测[−1,0,3,8]，平方误差[1,4,9,16]，MSE=7.5，C=5，J=8.5，后者较优。</p></details><details id="q7"><summary>第 7 题　【提高·选择】候选A、B、C、D的J分别为1.2、2.0、0.8、4.5。给出两次规模为2的锦标赛抽样{A,D}和{B,C}的父代；说明增大锦标赛规模如何影响选择压力。</summary><p>{A,D}选择A，{B,C}选择C。锦标赛规模增大通常提高优良个体被选中的概率，即增强选择压力，但会降低弱候选保留机会。</p></details><details id="q8"><summary>第 8 题　【提高·交叉】父代A=x+1、B=(x×x)−2。交换A中的1与B中的左子树x×x，写出两个子代，计算节点数和深度，并检查最大深度2约束。</summary><p>子代A′=x+(x×x)，节点5、深度2；子代B′=1−2，节点3、深度1。二者均不超过深度2；还应检查类型、定义域和量纲。</p></details><details id="q9"><summary>第 9 题　【提高·分析】某算法采用20%精英、75%交叉和20%变异。指出这些比例为何不能简单相加解释，并讨论精英比例过高的风险。</summary><p>交叉率和变异率常按不同阶段或对子代分别定义，一个子代可能既经历交叉又经历变异，因此不必构成互斥百分比。精英过多会挤压新结构并造成过早收敛。</p></details><details id="q10"><summary>第 10 题　【提高·常数与化简】对结构ax²+bx+c说明怎样用最小二乘求常数；再判断把x/x化简为1时需要保留什么条件。</summary><p>固定结构后建立设计矩阵列[x²,x,1]，用最小二乘求[a,b,c]。x/x→1必须保留x≠0，否则定义域被扩大。</p></details><details id="q11"><summary>第 11 题　【提高·物理】两个候选都能拟合R(t)。设计至少四项OR/PMC机制检验，至少涉及颗粒数、守恒量、粒径分布和受控条件变化。</summary><p>可比较颗粒数随时间及事件对应、总体积/质量守恒残差、完整粒径分布及尾部/双峰演化，并改变扩散或迁移条件观察响应；这些信息能区分连续尺寸输运和非局部聚并。</p></details><details id="q12"><summary>第 12 题　【实践·Python】沿用第 6 题的数据及 λ＝0.2，扩展第 4.4 节配套程序，实现指定路径的子树替换，并比较x+1→x+x²前后的MSE、节点数和J；再执行一次使模型变差的变异。</summary><p>路径用 0 表示左、1 表示右。将加法的右叶 1 换成乘法子树，可使训练 MSE 从18.5下降至0。再将根改为减法，得到 x−x²，误差明显增大。下面以题6的数据计算。</p><p>依次输出的 (MSE,C,J) 为 (18.5,3,19.1)、(0,5,1.0)、(98,5,99)。</p><p>参考实现　answers/ex_4_4_12.py</p><pre><code>import numpy as np
+import operator
+ops = {'+': operator.add, '-': operator.sub, '*': operator.mul}
+def value(tree, x):
+    if not isinstance(tree, tuple):
+        return x if tree == 'x' else tree
+    op, l, r = tree
+    return ops[op](value(l,x), value(r,x))
+def size(tree):
+    return 1 if not isinstance(tree, tuple) else 1 + size(tree[1]) + size(tree[2])
+def replace(tree, path, new):
+    if not path:
+        return new
+    child = 1 + path[0]
+    parts = list(tree)
+    parts[child] = replace(parts[child], path[1:], new)
+    return tuple(parts)
+x = np.arange(4, dtype=float)
+y = x + x*x
+old = ('+', 'x', 1)
+good = replace(old, [1], ('*', 'x', 'x'))
+bad = replace(good, [], ('-', good[1], good[2]))
+for tree in (old, good, bad):
+    mse = np.mean((y-value(tree,x))**2)
+    print(tree, mse, size(tree), mse+0.2*size(tree))</code></pre></details><details id="q13"><summary>第 13 题　【实践·综合】设计一个不超过20行伪代码的小型GP流程，必须包含合法性检查、验证集、候选档案和终止条件。</summary><p>以下八步是一种满足预算与合法性要求的伪代码。</p><p>① 按原语与深度上限生成初代 P；令档案 A 为空。</p><p>② 对 P 的每棵树检查元数、深度、量纲、定义域，记录失败并跳过。</p><p>③ 只在训练集拟合有效树的常数，记录误差与复杂度。</p><p>④ 在验证集打分，将不受支配者及其谱系写入 A。</p><p>⑤ 若达到预算或连续多代验证表现未改善，则退出。</p><p>⑥ 保留精英，对其余位置进行锦标赛、交叉和变异。</p><p>⑦ 丢弃非法子代，补齐种群，返回②。</p><p>⑧ 从 A 冻结结构与参数，再打开独立测试集。</p></details><div class="bar"><a href="c4.html" class="main">回顾知识点</a><a href="downloads/index.html#answers" class="">习题程序</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

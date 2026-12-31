@@ -1,0 +1,113 @@
+<!doctype html><html lang="zh-CN"><head><meta charset="UTF-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>4.3–4.4　开放结构搜索与遗传编程 · 第四章</title><link rel="stylesheet" href="math/katex.min.css"><link rel="stylesheet" href="reader.css"><script defer src="reader.js"></script></head><body id="top"><header><nav><a href="index.html">第四章　符号回归</a><a href="downloads/index.html">程序与数据</a></nav></header><main><div class="kicker">附录 B　完整程序与数据复现</div><h1>4.3–4.4　开放结构搜索与遗传编程</h1><div class="bar"><a href="downloads/chapter4-nov.zip" class="main">下载完整包 · 3.49 MB</a><a href="downloads/index.html#examples" class="">浏览文件</a><a href="program.html" class="">环境与目录</a></div><div class="aside"><p>以下命令从解压后的根目录执行。首次运行请先按<a href="program.html">环境说明</a>安装依赖。</p></div><p>4.3 比较开放树搜索与固定候选库。这里实现前一种路线，下一组程序实现后一种。tree_evaluation.py 是 4.4 正文的完整树求值示例，gp.py 把该节伪代码落实为定预算程序，加入参数拟合、训练评分、锦标赛、交叉、变异、深度上限、精英和候选档案。</p><p>输入与数据　给定无量纲 x=(0,1,2,3)，y=(0,2,6,12)。扩展示例另在 x=(0.5,1.5,2.5) 上检查候选，固定种子17。</p><pre><code>python examples/tree_evaluation.py
+python examples/gp.py</code></pre><p>输出与正文对照　图4.4-2、图4.4-4 所用的子树替换使预测从 (1,2,3,4) 变为 (0,2,6,12)，MSE 从18.5降至0，节点从3变为5。GP扩展示例选出 (x+1)x，验证 MSE 约1.3×10⁻²⁹。</p><h3>程序全文</h3><details id="src1"><summary>examples/tree_evaluation.py</summary><pre><code>import numpy as np
+
+# 表达式树：('op', left, right)；终端直接写为 'x' 或数值
+def evaluate(tree, x):
+    if tree == 'x':
+        return x
+    if isinstance(tree, (int, float)):
+        return np.full_like(x, float(tree), dtype=float)
+    op, left, right = tree
+    a, b = evaluate(left, x), evaluate(right, x)
+    if op == '+': return a + b
+    if op == '-': return a - b
+    if op == '*': return a * b
+    raise ValueError(f'unknown operator: {op}')
+
+def mse(tree, x, y):
+    pred = evaluate(tree, x)
+    return float(np.mean((y - pred) ** 2))
+
+def count_nodes(tree):
+    if tree == 'x' or isinstance(tree, (int, float)):
+        return 1
+    _, left, right = tree
+    return 1 + count_nodes(left) + count_nodes(right)
+
+def depth(tree):
+    if tree == 'x' or isinstance(tree, (int, float)):
+        return 0
+    _, left, right = tree
+    return 1 + max(depth(left), depth(right))
+
+x = np.array([0., 1., 2., 3.])
+y = np.array([0., 2., 6., 12.])
+before = ('+', 'x', 1)                 # x + 1
+after = ('+', 'x', ('*', 'x', 'x'))   # 把叶节点1替换为子树x*x
+
+for name, tree in [('before', before), ('after', after)]:
+    print(name, 'prediction=', evaluate(tree, x),
+          'MSE=', mse(tree, x, y),
+          'nodes=', count_nodes(tree), 'depth=', depth(tree))</code></pre></details><details id="src2"><summary>examples/gp.py</summary><pre><code>"""4.4 GP 伪代码的小规模实现。元数固定，训练校准斜率与截距。"""
+from random import Random
+import numpy as np
+
+rng = Random(17)
+ops = ("+", "-", "*")
+x = np.arange(4.0)
+valid = np.array([.5, 1.5, 2.5])
+target = lambda t: t*t+t
+
+def grow(depth):
+    if depth == 0 or rng.random() &lt; .35:
+        return rng.choice(("x", 1))
+    return (rng.choice(ops), grow(depth-1), grow(depth-1))
+
+def evaluate(tree, x):
+    if tree == "x":
+        return x
+    if tree == 1:
+        return np.ones_like(x)
+    op, left, right = tree
+    a, b = evaluate(left, x), evaluate(right, x)
+    return {"+": np.add, "-": np.subtract, "*": np.multiply}[op](a, b)
+
+def paths(tree, path=()):
+    yield path
+    if isinstance(tree, tuple):
+        for i in (1, 2):
+            yield from paths(tree[i], path+(i,))
+
+def subtree(tree, path):
+    for i in path:
+        tree = tree[i]
+    return tree
+
+def replace(tree, path, child):
+    if not path:
+        return child
+    items = list(tree)
+    items[path[0]] = replace(items[path[0]], path[1:], child)
+    return tuple(items)
+
+def assess(tree):
+    positions = list(paths(tree))
+    if max(map(len, positions)) &gt; 5:
+        return None
+    v = evaluate(tree, x)
+    a, b = np.linalg.lstsq(np.column_stack((v, np.ones_like(x))),
+                           target(x), rcond=None)[0]
+    train_mse = np.mean((a*v+b-target(x))**2)
+    val_mse = np.mean((a*evaluate(tree, valid)+b-target(valid))**2)
+    return (train_mse+.0001*len(positions), val_mse, len(positions), a, b)
+
+population = [grow(2) for _ in range(60)]
+archive = {}
+for generation in range(25):
+    scores = {t: assess(t) for t in population}
+    scores = {t: s for t, s in scores.items() if s is not None}
+    archive.update(scores)
+    ranked = sorted(scores, key=lambda t: scores[t][0])
+    population = ranked[:2]
+    while len(population) &lt; 60:
+        def tournament():
+            return min(rng.choices(ranked, k=3), key=lambda t: scores[t][0])
+        parent, donor = tournament(), tournament()
+        graft = (grow(1) if rng.random() &lt; .25
+                 else subtree(donor, rng.choice(list(paths(donor)))))
+        child = replace(parent, rng.choice(list(paths(parent))), graft)
+        if max(map(len, paths(child))) &lt;= 5:
+            population.append(child)
+best = min(archive, key=lambda t: (round(archive[t][1], 10), archive[t][2]))
+_, loss, nodes, a, b = archive[best]
+print("tree =", best, "nodes =", nodes, "a, b =", a, b, "validation MSE =", loss)</code></pre></details><div class="bar"><a href="downloads/chapter4-nov.zip" class="main">下载完整包 · 3.49 MB</a><a href="downloads/index.html#examples" class="">浏览文件</a><a href="program.html" class="">环境与目录</a></div></main><footer><a href="index.html">学习资源目录</a><a href="#top">回到页首</a></footer></body></html>

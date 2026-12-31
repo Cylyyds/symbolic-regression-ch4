@@ -1,0 +1,194 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>搜索与验证主程序 · 符号回归</title><link rel="stylesheet" href="../../../reader.css"><body><nav><a href="../../../../index.html">第四章　符号回归</a><a href="../../../index.html#sr411">程序与数据目录</a></nav><main><h1>搜索与验证主程序</h1><p class="sub">sr411/参考源码/7.6.4/main.py</p><p>这是存档的参考源码。按本章复现实验时，请使用 <code>sr411/main.py</code>。</p><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">from expansion import expand
+from expand_next import expand_next
+from result_sorting import sort_result
+from result_displaying import display_result
+from sis_ana import sis
+from coefficients_fitting import fit
+from result_plotting import plot_result
+import pandas as pd
+import torch
+import os
+import numpy as np
+from timer import Timer
+from tree_structure import FeatureTree
+
+device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
+
+<span class="cm"># 代码运行目录</span>
+path = os.getcwd()
+<span class="cm"># path = "yourfilepath"</span>
+
+<span class="cm"># 读取数据</span>
+data = pd.read_csv(os.path.join(path, "data.csv"))
+focus = pd.read_csv(os.path.join(path, "focus.csv"))
+
+<span class="cm">#初始化特征树</span>
+base_features= data.columns.tolist()
+feature_tree = FeatureTree(base_features)
+
+<span class="cm"># 创建总计时器</span>
+total_timer = Timer()
+total_timer.start()
+
+<span class="cm"># ==== 实验配置 ====</span>
+USE_SIS = True  # 可选择是否使用特征筛选
+METHOD = 'analytical'  # 可选择为'analytical' 或 'net'
+MAX_ITER = 5  # 最大迭代次数
+STAGNATION_LIMIT = 2  # 停滞迭代次数限制
+TOP_N = 10  # 每次保留的最佳特征数量
+
+<span class="cm"># 存储所有迭代结果</span>
+all_results = []
+best_r2_history = []
+stagnation_count = 0
+
+<span class="cm"># 初始输入数据</span>
+current_data = data.copy()
+
+<span class="cm"># 迭代循环</span>
+for iter in range(1, MAX_ITER + 1):
+    print(f"\n=== 开始迭代 {iter}/{MAX_ITER} ===")
+    
+<span class="cm">    # 特征扩展</span>
+    expand_timer = Timer()
+    expand_timer.start()
+    if iter == 1:
+        data_expanded = expand(current_data)
+    else:
+<span class="cm">        # 基于上一次的结果进行扩展</span>
+        data_expanded = expand_next(current_data, top_features)
+    expand_timer.stop()
+    print(f"扩展后特征数量: {data_expanded.shape[1]}")
+    
+<span class="cm">    # 确定性独立筛选</span>
+    sis_timer = Timer()
+    if USE_SIS:
+        sis_timer.start()
+<span class="cm">        # 筛选保留TOP_N*5的特征，确保有足够候选</span>
+        data_sis = sis(data_expanded, focus.to_numpy(), TOP_N * 5)
+        sis_timer.stop()
+        print(f"筛选后特征数量: {data_sis.shape[1]}")
+    else:
+        data_sis = data_expanded
+    
+<span class="cm">    # 系数拟合</span>
+    fit_timer = Timer()
+    fit_timer.start()
+    if METHOD == 'analytical':
+        r2, coef, loss, fit_time = fit(data_sis, focus.to_numpy(), device, method='analytical')
+    elif METHOD == 'net':
+        r2, coef, loss, fit_time = fit(
+            data_sis, focus.to_numpy(), device, 
+            method='net', 
+            num_epochs=50, 
+            batch_size=64, 
+            lr=0.1
+        )
+    fit_timer.stop()
+    
+    
+
+    
+<span class="cm">    # 结果整理</span>
+    sorted_results = sort_result(
+        data_sis.to_numpy(), 
+        data_sis.columns.to_numpy(),
+        r2, coef, loss, TOP_N
+    )
+    
+<span class="cm">    # 存储本次迭代结果</span>
+    iter_result = {
+        'iteration': iter,
+        'results': sorted_results,
+        'expand_time': expand_timer.cumsum,
+        'sis_time': sis_timer.cumsum if USE_SIS else 0,
+        'fit_time': fit_timer.cumsum,
+        'feature_count': data_expanded.shape[1]
+    }
+    all_results.append(iter_result)
+    
+<span class="cm">    # 获取最佳R2值</span>
+    best_result=sorted_results[0]
+    best_r2 = best_result.get_r2()
+    best_expr=best_result.get_full_name()
+    print(f"最佳R2: {best_r2:.4f}")
+    
+<span class="cm">    # 检查是否达到目标公式</span>
+    if "a*((a**0.3333)*γ*Ω)/(R*kT)" in best_expr or best_r2 &gt; 0.95:
+        print("找到目标公式!")
+        break
+    
+<span class="cm">    # 停滞检测</span>
+    if iter &gt; 1:
+        r2_improvement = best_r2 - best_r2_history[-2]
+        if r2_improvement &lt; 0.01:  # 提升小于0.01视为停滞
+            stagnation_count += 1
+            print(f"停滞计数: {stagnation_count}/{STAGNATION_LIMIT}")
+            if stagnation_count &gt;= STAGNATION_LIMIT:
+                print("连续迭代无显著改进，终止迭代")
+                break
+        else:
+            stagnation_count = 0
+    
+<span class="cm">    # 为下一次迭代准备输入特征</span>
+    top_features = []
+    for i in range(min(TOP_N, len(sorted_results))):
+        result=sorted_results[i]
+        expr = result.get_name()
+        full_expr=result.get_full_name()
+<span class="cm">        # 跳过纯数学变换的无物理意义特征</span>
+        if "exp(" in expr or "log(" in expr:
+            continue
+<span class="cm">        # 检查特征是否已存在</span>
+        if expr not in current_data.columns:
+            top_features.append({
+                'expression': expr,
+                'full_expression':full_expr
+<span class="cm">                #'values': result._FeatureInformation__data[expr].values,</span>
+<span class="cm">                #'r2':result.get_r2()</span>
+            })
+    
+<span class="cm">    # 更新当前数据（添加新的top特征）</span>
+    for feature in top_features:
+        expr = feature['expression']
+        full_expr=feature['full_expression']
+<span class="cm">        #r2_value=feature['r2']</span>
+        parent = None
+    for candidate in current_data.columns:
+        if candidate in expr and candidate != expr:
+            if parent is None or len(candidate) &gt; len(parent):
+                parent = candidate
+    
+<span class="cm">    # 添加到特征树</span>
+    if parent:
+        feature_tree.add_feature(expr, parent, r2)
+    else:
+<span class="cm">        # 如果没有找到父特征，添加到根节点</span>
+        feature_tree.root.add_child(expr, r2)
+    print(f"为下一次迭代添加 {len(top_features)} 个新特征")
+
+<span class="cm"># 停止总计时</span>
+total_timer.stop()
+
+<span class="cm"># 输出最终结果</span>
+print("\n=== 最终结果 ===")
+display_result(all_results[-1]['results'], TOP_N, path)
+plot_result(all_results[-1]['results'][0], focus, path)
+
+<span class="cm"># 保存所有迭代结果</span>
+results_dir = os.path.join(path, "iteration_results")
+os.makedirs(results_dir, exist_ok=True)
+
+for i, iter_result in enumerate(all_results):
+    iter_dir = os.path.join(results_dir, f"iter_{i+1}")
+    os.makedirs(iter_dir, exist_ok=True)
+    
+<span class="cm">    # 保存本次迭代结果</span>
+    display_result(iter_result['results'], TOP_N, iter_dir)
+    
+<span class="cm">    # 绘制并保存最佳结果图像</span>
+    plot_result(iter_result['results'][0], focus, iter_dir)
+    
+print(f"总运行时间：{total_timer.cumsum()}秒")
+
+</pre><div class="actions"><a class="cta" href="../../../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../../../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../../../index.html#sr411">返回程序与数据目录</a></footer><script src="../../../reader.js"></script></body></html>

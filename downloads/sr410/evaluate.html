@@ -1,0 +1,446 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>评价七个预定结构 · 符号回归</title><link rel="stylesheet" href="../reader.css"><body><nav><a href="../../index.html">第四章　符号回归</a><a href="../index.html#sr410">程序与数据目录</a></nav><main><h1>评价七个预定结构</h1><p class="sub">sr410/evaluate.py</p><p>在压缩包解压后的根目录执行</p><pre class="wrap">python sr410/evaluate.py</pre><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">"""第4.10节。七个预定结构的评价、噪声重复实验与 MLP 基线。"""
+from pathlib import Path
+import json, os, platform, time, warnings
+import numpy as np
+import pandas as pd
+import matplotlib
+matplotlib.use('Agg')
+import matplotlib.pyplot as plt
+from scipy.optimize import least_squares
+from sklearn.neural_network import MLPRegressor
+from sklearn.preprocessing import StandardScaler
+import sklearn
+ROOT = Path(__file__).resolve().parent
+SRC = ROOT / 'data'
+OUT = ROOT / 'outputs'
+FIG = OUT / 'figures'
+OUT.mkdir(exist_ok=True)
+FIG.mkdir(exist_ok=True)
+MASTER_SEED = 20260818
+COLORS = {'S0': '#67717A', 'S1': '#287D8E', 'S2': '#D08A35', 'S3': '#6B8E4E', 'S4': '#A54D45',
+    'S5': '#8A5D9B', 'S6': '#C06C84'}
+
+def features(df):
+    """u 是教材本节定义的无量纲速率比，函数内部沿用变量名 q。"""
+    q = df.D_m2_s.to_numpy() / 1e-18 * df.gamma_J_m2.to_numpy() * (df.delta_c.to_numpy()
+        / 0.03) / (df.temperature_K.to_numpy() / 700.0)
+    q_no_t = df.D_m2_s.to_numpy() / 1e-18 * df.gamma_J_m2.to_numpy() * (df.delta_c.to_numpy() / 0.03)
+    return (df.time_s.to_numpy(), df.R0_nm.to_numpy(), q, q_no_t)
+
+def predict(mid, p, df):
+    """返回候选编号对应的半径预测。"""
+    t, r0, q, q_no_t = features(df)
+    if mid == 'S0':
+        return r0.copy()
+    if mid == 'S1':
+        return np.cbrt(np.maximum(r0 ** 3 + p[0] * q * t, 1e-15))
+    if mid == 'S2':
+        return np.cbrt(np.maximum(r0 ** 3 + p[0] * q_no_t * t, 1e-15))
+    if mid == 'S3':
+        return r0 + p[0] * q * t / (3 * r0 ** 2)
+    if mid == 'S4':
+        return np.cbrt(np.maximum(r0 ** 3 + p[0] * q * t, 1e-15)) + p[1] * np.sin(2 * np.pi * t
+            / 70.0) + p[2] * np.sin(2 * np.pi * t / 43.0)
+    if mid == 'S5':
+        return r0 + p[0] * t
+    if mid == 'S6':
+        return r0 + p[0] * t + p[1] * t ** 2
+    raise KeyError(mid)
+CANDIDATES = [dict(model_id='S0', model_type='simple baseline', formula='R0', nodes=1, depth=1,
+    parameters=0, variables=1, nonlinear=0, nested=0, family='constant'), dict(model_id='S1',
+    model_type='symbolic candidate / truth family', formula='(R0**3+a*u*t)**(1/3)', nodes=11,
+    depth=5, parameters=1, variables=3, nonlinear=1, nested=1, family='cubic-law'),
+    dict(model_id='S2', model_type='symbolic candidate', formula='(R0**3+a*u_noT*t)**(1/3)',
+    nodes=11, depth=5, parameters=1, variables=3, nonlinear=1, nested=1,
+    family='temperature-omitted'), dict(model_id='S3', model_type='local empirical candidate',
+    formula='R0+a*u*t/(3*R0**2)', nodes=13, depth=5, parameters=1, variables=3, nonlinear=0,
+    nested=1, family='first-order'), dict(model_id='S4', model_type='over-complex candidate',
+    formula='S1+bsin(2πt/70)+csin(2πt/43)', nodes=25, depth=6, parameters=3, variables=3,
+    nonlinear=3, nested=1, family='oscillatory'), dict(model_id='S5',
+    model_type='dimensionally invalid candidate', formula='R0+at', nodes=5, depth=3,
+    parameters=1, variables=2, nonlinear=0, nested=0, family='linear-time'),
+    dict(model_id='S6', model_type='long-horizon failure candidate', formula='R0+a*t+b*t**2',
+    nodes=10, depth=4, parameters=2, variables=2, nonlinear=0, nested=0, family='quadratic-time')]
+
+def fit_candidate(mid, df, seed=0):
+    """最小化对训练观测的半径残差，参数初值由给定种子控制。"""
+    y = df.R_observed_nm.to_numpy()
+    rng = np.random.default_rng(seed)
+    if mid == 'S0':
+        return np.array([])
+    init = {'S1': [rng.uniform(0.05, 0.7)], 'S2': [rng.uniform(0.05, 0.7)],
+        'S3': [rng.uniform(0.05, 0.7)], 'S4': [rng.uniform(0.05, 0.7), rng.normal(0, 0.01),
+        rng.normal(0, 0.01)], 'S5': [rng.uniform(0, 0.02)], 'S6': [rng.uniform(0, 0.02),
+        rng.uniform(-2e-05, 2e-05)]}[mid]
+    bounds = {'S1': ([0], [2]), 'S2': ([0], [2]), 'S3': ([-2], [2]), 'S4': ([0, -1, -1], [2, 1,
+        1]), 'S5': ([-1], [1]), 'S6': ([-1, -0.01], [1, 0.01])}[mid]
+    res = least_squares(lambda p: predict(mid, p, df) - y, init, bounds=bounds, max_nfev=4000)
+    return res.x
+
+def metric(y, yh):
+    """NRMSE 的分母按当前评价组的真值极差计算。"""
+    y = np.asarray(y)
+    yh = np.asarray(yh)
+    e = y - yh
+    mse = float(np.mean(e ** 2))
+    rmse = float(np.sqrt(mse))
+    mae = float(np.mean(np.abs(e)))
+    den = float(np.max(y) - np.min(y))
+    nrmse = rmse / den if den &gt; 0 else np.nan
+    sst = float(np.sum((y - y.mean()) ** 2))
+    r2 = 1 - float(np.sum(e ** 2)) / sst if sst &gt; 0 else np.nan
+    return dict(MSE_nm2=mse, RMSE_nm=rmse, MAE_nm=mae, NRMSE_range=nrmse, R2=r2)
+
+def split_masks(df):
+    """时间训练、验证、测试均取训练条件，另报告六条全部留出的条件轨迹。"""
+    ctrain = df.condition_split.eq('train')
+    return {'train': ctrain &amp; df.time_split.eq('train'), 'validation': ctrain
+        &amp; df.time_split.eq('validation'), 'test': ctrain &amp; df.time_split.eq('test'),
+        'condition_holdout': df.condition_split.eq('test')}
+
+def pareto_ids(summary):
+    out = []
+    for _, a in summary.iterrows():
+        dominated = ((summary.validation_NRMSE &lt;= a.validation_NRMSE)
+            &amp; (summary.weighted_complexity &lt;= a.weighted_complexity)
+            &amp; ((summary.validation_NRMSE &lt; a.validation_NRMSE)
+            | (summary.weighted_complexity &lt; a.weighted_complexity))).any()
+        if not dominated:
+            out.append(a.model_id)
+    return out
+
+def main_evaluation(data):
+    """用训练行估计参数，按独立验证误差和预先给定的物理条件选式，再评价冻结模型。"""
+    d = data[data.noise_level.eq('low')].copy()
+    masks = split_masks(d)
+    train = d[masks['train']]
+    fitted = {c['model_id']: fit_candidate(c['model_id'], train, MASTER_SEED) for c in CANDIDATES}
+    cand = pd.DataFrame(CANDIDATES)
+    cand['parameters_fitted'] = [';'.join((f'{v:.8g}' for v in fitted[mid])) for mid in cand.model_id]
+    weights = {'node': 1, 'nonlinear': 3, 'nested': 1, 'parameter': 1}
+    cand['weighted_complexity'] = cand.nodes + 3 * cand.nonlinear + cand.nested + cand.parameters
+    reasons = ['pass', 'pass', 'fail: temperature response', 'pass within local range',
+        'fail: oscillation', 'fail: units undeclared', 'fail: long-horizon behavior']
+    cand['physical_precheck'] = reasons
+    val = d.loc[masks['validation']]
+    cand['validation_NRMSE'] = [metric(val.R_true_nm, predict(mid, fitted[mid],
+        val))['NRMSE_range'] for mid in cand.model_id]
+    cand['pareto_validation'] = cand.model_id.isin(pareto_ids(cand))
+    eligible = cand[cand.physical_precheck.str.startswith('pass')]
+    selected = eligible.sort_values(['validation_NRMSE', 'weighted_complexity']).iloc[0].model_id
+    cand['selected_before_test'] = cand.model_id.eq(selected)
+    rows = []
+    for mid, p in fitted.items():
+        for label, mask in masks.items():
+            part = d.loc[mask]
+            rows.append(dict(model_id=mid, split=label, n=len(part), **metric(part.R_true_nm,
+                predict(mid, p, part))))
+    metrics = pd.DataFrame(rows)
+    metrics.to_csv(OUT / 'metrics.csv', index=False)
+    wide = metrics.pivot(index='model_id', columns='split', values='NRMSE_range')
+    cand = cand.merge(wide.drop(columns='validation').add_suffix('_NRMSE').reset_index(), on='model_id')
+    cand.to_csv(OUT / 'candidate_models.csv', index=False)
+    (OUT / 'complexity_weights.json').write_text(json.dumps(weights, indent=2), encoding='utf-8')
+    return (d, metrics, cand, fitted, selected)
+
+def extended_time_data(data):
+    """在同一解析基准上独立生成长时评价网格。"""
+    cfg = data[data.noise_level.eq('none')].drop_duplicates('trajectory_id')
+    rows = []
+    for r in cfg.itertuples(index=False):
+        q = r.D_m2_s / 1e-18 * r.gamma_J_m2 * (r.delta_c / 0.03) / (r.temperature_K / 700)
+        for t in np.arange(0, 1201, 20):
+            rows.append(dict(trajectory_id=r.trajectory_id, time_s=t, R0_nm=r.R0_nm,
+                R_true_nm=(r.R0_nm ** 3 + 0.3 * q * t) ** (1 / 3), D_m2_s=r.D_m2_s,
+                gamma_J_m2=r.gamma_J_m2, delta_c=r.delta_c, temperature_K=r.temperature_K,
+                condition_split=r.condition_split, time_split='derived_time_extrapolation'))
+    return pd.DataFrame(rows)
+
+def noise_stability(data):
+    """同一噪声实现与参数初值下比较七个候选，冻结本次选择后记录测试误差。"""
+    base = data[data.noise_level.eq('none')].copy()
+    all_rows = []
+    for sigma in [0.0, 0.01, 0.03]:
+        for noise_rep in range(12):
+            rng = np.random.default_rng(MASTER_SEED + 1000 * int(sigma * 100) + noise_rep)
+            dd = base.copy()
+            dd['R_observed_nm'] = np.clip(dd.R_true_nm * (1 + rng.normal(0, sigma, len(dd))),
+                0.05, None)
+            masks = split_masks(dd)
+            tr = dd[masks['train']]
+            va = dd[masks['validation']]
+            te = dd[masks['test']]
+            for opt_seed in range(5):
+                run = []
+                for c in CANDIDATES:
+                    mid = c['model_id']
+                    p = fit_candidate(mid, tr, MASTER_SEED + opt_seed)
+                    vm = metric(va.R_true_nm, predict(mid, p, va))['NRMSE_range']
+                    admissible = mid in ['S0', 'S1', 'S3']
+                    run.append((mid, p, vm, admissible, c['family']))
+                chosen = min((x for x in run if x[3]), key=lambda x: (x[2], next((c['nodes']
+                    for c in CANDIDATES if c['model_id'] == x[0]))))
+                for mid, p, vm, adm, fam in run:
+                    tm = metric(te.R_true_nm, predict(mid, p, te))['NRMSE_range']
+                    all_rows.append(dict(noise_sigma=sigma, noise_realization=noise_rep,
+                        optimizer_seed=opt_seed, model_id=mid, family=fam, validation_NRMSE=vm,
+                        test_NRMSE=tm, selected=mid == chosen[0], recovered=chosen[0] == 'S1',
+                        parameter_a=p[0] if len(p) else np.nan, valid_expression=True))
+    out = pd.DataFrame(all_rows)
+    out.to_csv(OUT / 'noise_stability.csv', index=False)
+    return out
+
+def mlp_baseline(d):
+    """X、y 的标准化器只从训练数据估计，重复八个初始化。"""
+    feature_cols = ['time_s', 'R0_nm', 'temperature_K', 'D_m2_s', 'gamma_J_m2', 'delta_c']
+    masks = split_masks(d)
+    tr = d[masks['train']]
+    rows = []
+    preds = {}
+    xs = StandardScaler().fit(tr[feature_cols])
+    ys = StandardScaler().fit(tr[['R_observed_nm']])
+    Xtr = xs.transform(tr[feature_cols])
+    ytr = ys.transform(tr[['R_observed_nm']]).ravel()
+    for seed in range(8):
+        start = time.perf_counter()
+        with warnings.catch_warnings():
+            warnings.simplefilter('ignore')
+            net = MLPRegressor(hidden_layer_sizes=(24, 12), activation='tanh', solver='adam',
+                alpha=0.0001, learning_rate_init=0.003, max_iter=1500, early_stopping=True,
+                validation_fraction=0.15, n_iter_no_change=40, random_state=MASTER_SEED + seed)
+            net.fit(Xtr, ytr)
+        seconds = time.perf_counter() - start
+        for split, m in masks.items():
+            q = d[m]
+            yh = ys.inverse_transform(net.predict(xs.transform(q[feature_cols])).reshape(-1, 1)).ravel()
+            rows.append(dict(seed=MASTER_SEED + seed, split=split, fit_seconds=seconds,
+                n_iter=net.n_iter_, parameter_count=sum((w.size for w in net.coefs_))
+                + sum((b.size for b in net.intercepts_)), **metric(q.R_true_nm, yh)))
+            if seed == 0:
+                preds[split] = (q.copy(), yh)
+    out = pd.DataFrame(rows)
+    out.to_csv(OUT / 'mlp_metrics.csv', index=False)
+    return (out, preds)
+
+def physical_checks(data, fitted):
+    """数值检查初值、正值等条件。群体守恒只引用已存档的另组模拟结果。"""
+    grid = extended_time_data(data)
+    mech = pd.read_csv(ROOT / 'reference' / 'population.csv')
+    rows = []
+    for c in CANDIDATES:
+        mid = c['model_id']
+        yh = predict(mid, fitted[mid], grid)
+        init = grid.time_s.eq(0)
+        init_res = float(np.max(np.abs(yh[init] - grid.loc[init, 'R0_nm'])))
+        rows.append(dict(model_id=mid, parseable=True, finite=bool(np.isfinite(yh).all()),
+            min_R_nm=float(np.min(yh)), initial_max_abs_residual_nm=init_res,
+            nonnegative=bool((yh &gt; 0).all()), dimensional_status={'S5': 'fail',
+            'S6': 'fail'}.get(mid, 'pass'),
+            monotonic_mean=bool(np.all(np.diff(pd.DataFrame({'id': grid.trajectory_id,
+            't': grid.time_s, 'y': yh}).pivot(index='t', columns='id',
+            values='y').mean(axis=1)) &gt;= -1e-10)), search_constraint_used=mid == 'S1'))
+    for mech_name, g in mech.groupby('mechanism'):
+        rows.append(dict(model_id=mech_name + '_mechanism',
+            source='archived summary (Table 4.10-7)', generation_used_conservation=True,
+            conservation_max_relative_residual=float(g.max_abs_relative_M3_residual.max())))
+    out = pd.DataFrame(rows)
+    out.to_csv(OUT / 'physical_checks.csv', index=False)
+    return (out, grid, mech)
+
+def failures(cand, metrics, physical):
+    rows = [['F1', 'S4', 'training noise absorbed by oscillations',
+        'validation residual and complexity/Pareto check', 'over-wide primitive library',
+        'remove unsupported sin terms; repeat across noise realizations'], ['F2', 'S5',
+        'high numerical fit over limited interval', 'dimensional audit fails',
+        'free coefficient silently carries hidden units',
+        'type constants by units or nondimensionalize'], ['F3', 'S6',
+        'early-time curve appears accurate', 'derived 600-1200 s horizon diverges',
+        'polynomial approximation used as growth law',
+        'return to structure and boundary design'], ['F4', 'S2', 'correlated controls mimic q',
+        'whole-condition response and omitted-T audit',
+        'T and D effects not independently identified',
+        'collect controlled conditions varying one factor'], ['F5', 'OR/PMC',
+        'similar number-mean radius growth', 'particle count, M0-M3 and distribution differ',
+        'mean statistic discards generator information',
+        'add distributions and event/trajectory evidence']]
+    out = pd.DataFrame(rows, columns=['failure_id', 'model_or_case', 'surface_success',
+        'diagnostic', 'root_cause', 'remedy'])
+    out.to_csv(OUT / 'failure_log.csv', index=False)
+    return out
+
+def setup_plot():
+    plt.rcParams.update({'font.family': 'DejaVu Sans', 'axes.unicode_minus': False,
+        'figure.dpi': 150, 'savefig.dpi': 220, 'font.size': 8.7})
+
+def clean(ax):
+    ax.grid(alpha=0.16)
+    ax.spines[['top', 'right']].set_visible(False)
+
+def save(fig, name):
+    fig.tight_layout()
+    fig.savefig(FIG / name, bbox_inches='tight')
+    plt.close(fig)
+
+def make_figures(d, metrics, cand, fitted, selected, noise, physical, grid, mech, mlp, mlp_preds):
+    """按教材图4.10-1至图4.10-12的顺序保存诊断图，第12幅来自已存档的原图。"""
+    setup_plot()
+    labels = ['syntax &amp;\nfinite', 'fit', 'structure', 'complexity', 'stability',
+        'extrapolation', 'physics', 'theory', 'mechanism', 'independent\nevidence']
+    fig, ax = plt.subplots(figsize=(9.3, 2.5))
+    ax.axis('off')
+    for i, l in enumerate(labels):
+        x = 0.03 + i * 0.095
+        w = 0.084
+        ax.add_patch(plt.Rectangle((x, 0.38), w, 0.28, color=plt.cm.viridis(0.12 + 0.75 * i
+            / 9), alpha=0.9))
+        ax.text(x + w / 2, 0.52, l, ha='center', va='center', fontsize=7, color='white', wrap=True)
+        if i &lt; 9:
+            ax.annotate('', (x + w + 0.008, 0.52), (x + w, 0.52),
+                arrowprops=dict(arrowstyle='-&gt;', color='#556'))
+    ax.text(0.03, 0.19, 'candidate', ha='left', weight='bold', color='#284F67')
+    ax.text(0.97, 0.19, 'evidence-supported model', ha='right', weight='bold', color='#284F67')
+    save(fig, 'fig1_evidence_ladder.png')
+    ids = [d.trajectory_id.unique()[0], d.trajectory_id.unique()[10]]
+    fig, axs = plt.subplots(1, 2, figsize=(9.6, 3.6), sharey=True)
+    for ax, tid in zip(axs, ids):
+        q = d[d.trajectory_id.eq(tid)].sort_values('time_s')
+        ax.plot(q.time_s, q.R_true_nm, 'k-', lw=2, label='truth')
+        for mid in ['S1', 'S3', 'S4', 'S6']:
+            ax.plot(q.time_s, predict(mid, fitted[mid], q), lw=1.2, label=mid, color=COLORS[mid])
+        ax.scatter(q.time_s, q.R_observed_nm, s=7, color='#888', alpha=0.35, label='1% obs')
+        ax.set(xlabel='time (s)', ylabel='R (nm)', title=tid)
+        clean(ax)
+    axs[1].legend(frameon=False, ncol=2, fontsize=7)
+    save(fig, 'fig2_predictions.png')
+    q = d[split_masks(d)['test']]
+    yh = predict(selected, fitted[selected], q)
+    fig, ax = plt.subplots(figsize=(4.7, 4.1))
+    ax.scatter(q.R_true_nm, yh, s=12, alpha=0.45, color=COLORS[selected])
+    lo = min(q.R_true_nm.min(), yh.min())
+    hi = max(q.R_true_nm.max(), yh.max())
+    ax.plot([lo, hi], [lo, hi], 'k--', lw=1)
+    ax.set(xlabel='true R (nm)', ylabel='predicted R (nm)', title=f'Test parity: {selected}')
+    clean(ax)
+    save(fig, 'fig3_parity.png')
+    e = q.R_true_nm - yh
+    fig, axs = plt.subplots(1, 3, figsize=(10, 3.4))
+    xs = [q.time_s, q.R_true_nm, q.temperature_K]
+    labs = ['time (s)', 'true R (nm)', 'T (K)']
+    for ax, x, l in zip(axs, xs, labs):
+        ax.scatter(x, e, s=10, alpha=0.5, color='#287D8E')
+        ax.axhline(0, color='k', lw=0.8)
+        ax.set(xlabel=l, ylabel='residual (nm)')
+        clean(ax)
+    save(fig, 'fig4_residuals.png')
+    fig, ax = plt.subplots(figsize=(6.3, 4.1))
+    ax.scatter(cand.weighted_complexity, cand.validation_NRMSE, s=46, color='#9AA4AA')
+    for r in cand.itertuples():
+        ax.text(r.weighted_complexity + 0.25, r.validation_NRMSE, r.model_id, fontsize=8)
+    p = cand[cand.pareto_validation].sort_values('weighted_complexity')
+    ax.plot(p.weighted_complexity, p.validation_NRMSE, 'o-', color='#D08A35', label='Pareto')
+    ax.set(xlabel='weighted complexity', ylabel='validation NRMSErange', yscale='log',
+        title='Error-complexity trade-off')
+    clean(ax)
+    ax.legend(frameon=False)
+    save(fig, 'fig5_pareto.png')
+    q = grid[grid.trajectory_id.eq(grid.trajectory_id.iloc[0])]
+    fig, ax = plt.subplots(figsize=(7.5, 4))
+    ax.plot(q.time_s, q.R_true_nm, 'k-', lw=2, label='truth')
+    for mid in ['S1', 'S3', 'S6']:
+        ax.plot(q.time_s, predict(mid, fitted[mid], q), lw=1.5, label=mid, color=COLORS[mid])
+    ax.axvspan(0, 360, color='#78A6B8', alpha=0.12, label='train time')
+    ax.axvline(600, color='#777', ls='--', lw=1, label='derived horizon starts')
+    ax.set(xlabel='time (s)', ylabel='R (nm)', title='Time extrapolation to 1200 s')
+    clean(ax)
+    ax.legend(frameon=False, ncol=2)
+    save(fig, 'fig6_time_extrapolation.png')
+    g = noise.groupby(['noise_sigma', 'model_id']).test_NRMSE.agg(['mean', 'std']).reset_index()
+    fig, ax = plt.subplots(figsize=(7.3, 4))
+    for mid in ['S1', 'S3', 'S4']:
+        z = g[g.model_id.eq(mid)]
+        ax.errorbar(z.noise_sigma * 100, z['mean'], yerr=z['std'], marker='o', capsize=3,
+            label=mid, color=COLORS[mid])
+    ax.set(xlabel='relative noise SD (%)', ylabel='test NRMSErange',
+        title='Noise sensitivity (mean +/- SD)')
+    clean(ax)
+    ax.legend(frameon=False)
+    save(fig, 'fig7_noise_error.png')
+    z = noise.drop_duplicates(['noise_sigma', 'noise_realization', 'optimizer_seed'])
+    rr = z.groupby('noise_sigma').recovered.mean()
+    fig, ax = plt.subplots(figsize=(5.5, 3.8))
+    ax.bar(rr.index * 100, rr.values, width=0.55, color='#287D8E')
+    ax.set(xlabel='relative noise SD (%)', ylabel='cubic-family recovery rate', ylim=(0, 1.05),
+        title='Structure recovery over paired runs')
+    clean(ax)
+    save(fig, 'fig8_recovery.png')
+    p = physical[physical.model_id.isin(['S0', 'S1', 'S2', 'S3', 'S4', 'S5', 'S6'])]
+    fig, axs = plt.subplots(1, 2, figsize=(8.8, 3.5))
+    axs[0].scatter(p.model_id, p.initial_max_abs_residual_nm, s=34, color=[COLORS[x]
+        for x in p.model_id], zorder=3)
+    axs[0].axhline(0, color='#667', lw=0.8)
+    axs[0].set(ylim=(-0.002, 0.012), ylabel='max |R(0)-R0| (nm)', title='initial-condition residual')
+    axs[0].text(0.5, 0.78, 'all candidates: exact zero', transform=axs[0].transAxes,
+        ha='center', color='#284F67', weight='bold')
+    mm = mech.groupby('mechanism').max_abs_relative_M3_residual.apply(lambda x: np.max(np.abs(x)))
+    axs[1].bar(mm.index, mm.values, color=['#287D8E', '#8A5D9B'])
+    axs[1].set(yscale='log', ylabel='max relative M3 residual', title='conservation residual')
+    for ax in axs:
+        clean(ax)
+    save(fig, 'fig9_physical_residuals.png')
+    fig, ax = plt.subplots(figsize=(7, 3.8))
+    z = cand.set_index('model_id')
+    mids = ['S0', 'S1', 'S2', 'S3', 'S4']
+    x = np.arange(len(mids))
+    ax.bar(x - 0.18, z.loc[mids, 'validation_NRMSE'], 0.36, label='validation', color='#D08A35')
+    ax.bar(x + 0.18, z.loc[mids, 'test_NRMSE'], 0.36, label='test', color='#287D8E')
+    ax.set(xticks=x, xticklabels=mids, ylabel='NRMSE_range', yscale='log',
+        title='Classical cubic benchmark and alternatives')
+    clean(ax)
+    ax.legend(frameon=False)
+    save(fig, 'fig10_classical.png')
+    m = mlp.groupby('split').NRMSE_range.agg(['mean', 'std'])
+    s1 = metrics[metrics.model_id.eq('S1')].set_index('split')
+    order = ['train', 'validation', 'test', 'condition_holdout']
+    fig, ax = plt.subplots(figsize=(8, 4))
+    x = np.arange(4)
+    ax.bar(x - 0.2, s1.loc[order, 'NRMSE_range'], 0.4, label='S1', color='#287D8E')
+    ax.bar(x + 0.2, m.loc[order, 'mean'], 0.4, yerr=m.loc[order, 'std'], capsize=3,
+        label='MLP mean +/- SD', color='#8A5D9B')
+    ax.set(xticks=x, xticklabels=['train', 'validation', 'test', 'condition holdout'],
+        ylabel='NRMSE_range', yscale='log', title='Symbolic candidate and MLP baseline')
+    clean(ax)
+    ax.legend(frameon=False)
+    save(fig, 'fig11_mlp.png')
+    import shutil
+    shutil.copyfile(ROOT / 'reference' / 'fig4.10-12.png', FIG / 'fig12_or_pmc.png')
+
+def main():
+    data = pd.read_csv(SRC / 'analytic_dataset.csv')
+    d, metrics, cand, fitted, selected = main_evaluation(data)
+    noise = noise_stability(data)
+    mlp, mlp_preds = mlp_baseline(d)
+    physical, grid, mech = physical_checks(data, fitted)
+    failures(cand, metrics, physical)
+    make_figures(d, metrics, cand, fitted, selected, noise, physical, grid, mech, mlp, mlp_preds)
+    config = {'data_file': 'data/analytic_dataset.csv', 'data_rows': len(data),
+        'data_seed': MASTER_SEED,
+        'main_noise_level': 'low (1% relative Gaussian observation noise)',
+        'time_split': {'train': '0-360 s', 'validation': '370-480 s', 'test': '490-600 s'},
+        'condition_split': {'train': 36, 'validation': 6, 'test': 6},
+        'metric': 'NRMSE_range = RMSE/(ymax-ymin), computed within each reported split',
+        'selection': 'validation NRMSE, weighted complexity, preregistered physical precheck; test hidden until selection',
+        'noise_repetitions': 12, 'optimizer_seeds_per_noise': 5, 'mlp_seeds': 8,
+        'mlp': {'hidden_layers': [24, 12], 'activation': 'tanh', 'solver': 'adam',
+        'alpha': 0.0001, 'learning_rate_init': 0.003, 'max_iter': 1500,
+        'early_stopping': True}, 'versions': {'python': platform.python_version(),
+        'numpy': np.__version__, 'pandas': pd.__version__, 'sklearn': sklearn.__version__}}
+    (OUT / 'evaluation_config.json').write_text(json.dumps(config, ensure_ascii=False,
+        indent=2), encoding='utf-8')
+    summary = {'selected_model': selected, 'files': sorted((str(p.relative_to(OUT))
+        for p in OUT.rglob('*') if p.is_file()))}
+    (OUT / 'run_summary.json').write_text(json.dumps(summary, ensure_ascii=False, indent=2),
+        encoding='utf-8')
+    print(json.dumps(summary, ensure_ascii=False, indent=2))
+if __name__ == '__main__':
+    main()
+</pre><div class="actions"><a class="cta" href="../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../index.html#sr410">返回程序与数据目录</a></footer><script src="../reader.js"></script></body></html>

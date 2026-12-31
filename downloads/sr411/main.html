@@ -1,0 +1,130 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>搜索与验证主程序 · 符号回归</title><link rel="stylesheet" href="../reader.css"><body><nav><a href="../../index.html">第四章　符号回归</a><a href="../index.html#sr411">程序与数据目录</a></nav><main><h1>搜索与验证主程序</h1><p class="sub">sr411/main.py</p><p>在压缩包解压后的根目录执行</p><pre class="wrap">python sr411/main.py</pre><div class="actions"><button id="copy">复制全文</button><button id="wrap">自动换行</button></div><pre id="source" tabindex="0">"""两个完成版的模块集成入口。先冻结划分，再独立执行选择与验证。"""
+from argparse import ArgumentParser
+from pathlib import Path
+import json
+
+import numpy as np
+import pandas as pd
+
+from fitting import fit_candidates, metrics
+from generation import PowerTable, initial_library, extend_parents, powers_key
+from physics import admissible, dimension
+from preprocess import read_case, split_conditions
+from screening import sis
+from selection import sort_result, simplify_and_check, write_course_log
+
+HERE = Path(__file__).resolve().parent
+
+
+def screen_fit(pool, table, q):
+    keys, screening = sis(pool, table, q, limit=50)
+    ranked = sort_result(fit_candidates(keys, pool, table, q))
+    corr = screening.set_index("powers6")["r"]
+    for rank, model in enumerate(ranked, 1):
+        model["rank"] = rank
+        model["powers6"] = powers_key(model["key"])
+        model["r"] = corr.loc[model["powers6"]]
+    return ranked, screening
+
+
+def fits_table(models):
+    from selection import SYMBOLS
+    import sympy as sp
+    rows = []
+    for model in models:
+        row = {k: v for k, v in model.items() if k != "key"}
+        row["term"] = str(sp.simplify(sp.sympify(model["raw"], locals=SYMBOLS)))
+        rows.append(row)
+    return pd.DataFrame(rows)
+
+
+def write_json(file, data):
+    file.write_text(json.dumps(data, ensure_ascii=False, indent=2,
+                               default=lambda n: n.item(), allow_nan=False),
+                    encoding="utf-8")
+
+
+def search(x, q, train, test, out):
+    out.mkdir(parents=True, exist_ok=True)
+    train_table = PowerTable(x[train])
+    full_table = PowerTable(x)
+    seed_pool = initial_library()
+    seed_fits, seed_sis = screen_fit(seed_pool, train_table, q[train])
+    parents = [seed_pool[m["key"]] for m in seed_fits[:10]]
+    expanded = extend_parents(seed_pool, parents)
+    physical = {p: node for p, node in expanded.items() if admissible(p)}
+    final_fits, final_sis = screen_fit(physical, train_table, q[train])
+    unrestricted, _ = screen_fit(expanded, train_table, q[train])
+    best = final_fits[0]
+    phi = full_table.column(best["key"])
+    term, phi_simple, delta_phi = simplify_and_check(best["raw"], x, phi)
+    write_course_log(final_fits, train_table, out)
+    predicted = best["slope"] * phi + best["intercept"]
+    q_simple = best["slope"] * phi_simple + best["intercept"]
+    split = np.full(len(q), "train", dtype="&lt;U5")
+    split[test] = "test"
+    predictions = pd.DataFrame({"row_id": np.arange(1, len(q)+1), "split": split,
+                                "q": q, "phi": phi, "q_hat": predicted,
+                                "residual": q-predicted, "phi_simple": phi_simple,
+                                "q_hat_simple": q_simple})
+    predictions.to_csv(out / "predictions.csv", index=False)
+    seed_sis.to_csv(out / "seed_screening.csv", index=False)
+    final_sis.to_csv(out / "final_screening.csv", index=False)
+    fits_table(seed_fits).to_csv(out / "seed_fits.csv", index=False)
+    fits_table(final_fits).to_csv(out / "final_fits.csv", index=False)
+    free = fits_table(unrestricted[:1]).iloc[0].to_dict()
+    write_json(out / "unconstrained.json", free)
+    dim_rows = [(powers_key(p), n.raw, n.parent, *dimension(p), admissible(p))
+                for p, n in expanded.items()]
+    pd.DataFrame(dim_rows, columns=["powers6", "raw", "parent", "E6", "L6",
+                                    "allowed"]).to_csv(out / "dimensions.csv", index=False)
+    parent_key = best["parent"]
+    parent = next((r for r in seed_fits if r["powers6"] == parent_key), None)
+    parent_phi = full_table.column(parent["key"]) if parent else None
+    trace = {"raw": best["raw"], "term": term, "powers6": best["powers6"],
+             "parent_powers6": parent_key,
+             "parent_row1_phi": float(parent_phi[0]) if parent else None,
+             "parent_train_r2": parent["r2"] if parent else None,
+             "row1_q": q[0], "row1_phi": phi[0], "row1_q_hat": predicted[0],
+             "row1_split": split[0], "row1_input": x[0].tolist(),
+             "max_abs_phi_difference": delta_phi,
+             "max_abs_prediction_difference": np.max(abs(q_simple-predicted)),
+             "max_relative_phi_difference": np.max(abs(phi_simple-phi)/abs(phi))}
+    summary = {"n": len(q), "train_n": len(train), "test_n": len(test),
+               "seed_candidates": len(seed_pool), "seed_fitted": len(seed_fits),
+               "parents": len(parents), "expanded_total": len(expanded),
+               "new_children": len(expanded)-len(seed_pool),
+               "physical_candidates": len(physical), "final_fitted": len(final_fits),
+               "raw": best["raw"], "term": term, "slope": best["slope"],
+               "intercept": best["intercept"], "train": metrics(q[train],predicted[train]),
+               "test": metrics(q[test],predicted[test]) if len(test) else None,
+               "seed_winner": seed_fits[0]["raw"], "seed_train_r2": seed_fits[0]["r2"],
+               "unconstrained_winner": free["term"], "unconstrained_train_r2": free["r2"]}
+    write_json(out / "trace.json", trace)
+    write_json(out / "summary.json", summary)
+    return summary
+
+
+def main():
+    parser = ArgumentParser(description="从五个熟化特征拟合生长级数")
+    parser.add_argument("--data-dir", type=Path, default=HERE)
+    parser.add_argument("--output", type=Path, default=HERE/"outputs")
+    args = parser.parse_args()
+    x, y = read_case(args.data_dir)
+    train, test = split_conditions(len(y))
+    for mode, tr, te in [("holdout", train, test),
+                         ("all", np.arange(len(y)), np.array([], dtype=int))]:
+        report = search(x, y, tr, te, args.output/mode)
+        print(f"{mode} | train={len(tr)}  test={len(te)}")
+        print(f"q_hat = {report['slope']:.6f} * ({report['term']}) "
+              f"{report['intercept']:+.6f}")
+        for label in ["train", "test"]:
+            if values := report[label]:
+                print(f"{label}: R2={values['r2']:.6f}  RMSE={values['rmse']:.6f}")
+    from display import plot_comparison
+    plot_comparison(args.output/"holdout"/"predictions.csv",args.output/"prediction.png")
+
+
+if __name__ == "__main__":
+    main()
+</pre><div class="actions"><a class="cta" href="../chapter4-nov.zip" download>下载完整程序与数据（3.49 MiB）</a></div><a href="../index.html#setup">查看运行准备与依赖说明</a></main><footer><a href="../index.html#sr411">返回程序与数据目录</a></footer><script src="../reader.js"></script></body></html>
